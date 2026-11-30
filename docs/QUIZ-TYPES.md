@@ -15,6 +15,19 @@ if the fast path fails.
 
 ---
 
+### NETGEAR Academy AV Certification Level 1, reading-only
+
+- **Fingerprint** — the signed-in course overview is at `/course/view.php`
+  on NETGEAR Academy. The Training Modules section lists a guidebook, lesson
+  links under `/mod/url/` and separate quiz links under `/mod/quiz/`.
+- **Reading** — open the guidebook through its visible course resource.
+  The 70-page edition observed on 30 November 2026 contains the written
+  material for all nine modules. It downloads to the VM Downloads folder
+  and the course stays open. The download alone does not verify playback
+  or any completion status in the portal.
+- **Boundary** — when the goal is reading, leave quiz and assessment links
+  unopened. An existing assessment tab is not a source of lesson material.
+
 ### EOT launch page: incomplete investigation (18 November 2026)
 
 The HP PageWide Pro/Managed 75x/77x service WBT opened an observed
