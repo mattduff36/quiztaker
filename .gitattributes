@@ -1,0 +1,2 @@
+# Keep the applied migration checksum identical on Windows and Linux.
+database/migrations/0015_preserve_cross_platform_helpers.sql text eol=lf
