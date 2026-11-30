@@ -32,7 +32,8 @@ export async function GET() {
            order by created_at desc,id desc limit 1
          ) t on true
          where h.user_id = $1 and h.revoked_at is null
-         order by h.last_seen_at desc nulls last limit 1`, [user.id, MAINTENANCE_CAPABILITIES]),
+         order by (h.is_online is true) desc, (live.platform = 'linux') desc,
+                  h.last_seen_at desc nulls last limit 1`, [user.id, MAINTENANCE_CAPABILITIES]),
       readPublicLlmConnection(user.id),
     ]);
     const snapshot: ServiceStatusSnapshot = {

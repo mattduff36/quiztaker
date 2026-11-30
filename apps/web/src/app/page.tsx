@@ -23,9 +23,11 @@ interface HelperPresence {
 export default async function Home() {
   const user = await requireAuthenticatedUser();
   const helper = await queryOne<HelperPresence>(
-    `select * from helper_presence
-     where user_id = $1 and revoked_at is null
-     order by last_seen_at desc nulls last
+    `select presence.* from helper_presence presence
+     join helpers on helpers.id = presence.id
+     where presence.user_id = $1 and presence.revoked_at is null
+     order by (presence.is_online is true) desc,
+              (helpers.platform = 'linux') desc, presence.last_seen_at desc nulls last
      limit 1`,
     [user.id],
   );

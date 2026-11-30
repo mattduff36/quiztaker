@@ -38,8 +38,8 @@ export async function GET() {
      from helper_presence presence
      join helpers on helpers.id = presence.id
      where presence.user_id = $1 and presence.revoked_at is null
-     order by (helpers.platform = 'linux' and presence.is_online is true) desc,
-              presence.last_seen_at desc nulls last
+     order by (presence.is_online is true) desc,
+              (helpers.platform = 'linux') desc, presence.last_seen_at desc nulls last
      limit 1`,
     [user.id],
   );
