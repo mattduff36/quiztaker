@@ -119,6 +119,8 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   const updatedFrame=commandSeq===0||Boolean(endpoint.current&&endpoint.current.frameSeq>minimumFrame.current);
   const canInput=relay.manual===true&&fresh&&!pending&&!waiting&&!uncertain&&updatedFrame;
   const canChoose=fresh&&!pending&&!waiting&&!uncertain&&updatedFrame;
+  const fittingViewport=Boolean(viewerSize&&frame&&(pending||waiting||!updatedFrame)
+    && (viewerSize.width!==frame.geometry.width||viewerSize.height!==frame.geometry.height));
   const preferred=useRef(props.selectedCdpTargetId);
   useEffect(()=>{preferred.current=props.selectedCdpTargetId;},[props.selectedCdpTargetId]);
   const followPreferred=useEffectEvent(()=>{
@@ -315,7 +317,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
         <input type="range" aria-label="VM page scrollbar" min={0} max={frame.pageScrollMax} step={1}
           value={Math.min(frame.pageScrollMax!,scrollDraft??frame.geometry.scrollY)}
           className="absolute inset-y-1 right-0 z-10 m-0 w-4 cursor-ns-resize accent-cyan-700"
-          style={{writingMode:'vertical-lr',direction:'ltr'}} disabled={!fresh||uncertain}
+          style={{writingMode:'vertical-lr',direction:'ltr',height:'calc(100% - 8px)'}} disabled={!fresh||uncertain||fittingViewport}
           onChange={event=>{const y=event.currentTarget.valueAsNumber;setScrollDraft(y);enqueue({type:'scroll-to',y});}}/>}
     </div>
   </section>;
