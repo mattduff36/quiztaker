@@ -91,6 +91,16 @@ export function getCapability(id: string): Capability | null {
   return capabilities.find((item) => item.id === id) ?? null;
 }
 
+const linuxPilotCapabilities = new Set([
+  'start-browser', 'close-browser', 'open-url', 'list-tabs', 'cdp-check',
+  'detect', 'tab-inspect', 'learn-capture', 'quiz-learn',
+]);
+
+export function linuxPilotAllowsCapability(id: string, input?: Record<string, unknown>): boolean {
+  return linuxPilotCapabilities.has(id)
+    && (id !== 'quiz-learn' || (input?.mode === 'read' && input.intent == null));
+}
+
 export function getCapabilityForRun(script: string, args: string[] = []): Capability | null {
   const matches = capabilities.filter((item) => item.script === script);
   return matches.find((item) => (

@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyOutcome, deriveHelperSecret, signJob, verifyJob } from '../dist/index.js';
+import { classifyOutcome, deriveHelperSecret, linuxPilotAllowsCapability, signJob, verifyJob } from '../dist/index.js';
+
+test('Linux pilot requires an explicitly read-only learner and excludes course completion capabilities', () => {
+  assert.equal(linuxPilotAllowsCapability('list-tabs'), true);
+  assert.equal(linuxPilotAllowsCapability('learn-capture'), true);
+  assert.equal(linuxPilotAllowsCapability('quiz-learn', { mode: 'read' }), true);
+  assert.equal(linuxPilotAllowsCapability('quiz-learn'), false);
+  assert.equal(linuxPilotAllowsCapability('quiz-learn', { mode: 'quiz' }), false);
+  assert.equal(linuxPilotAllowsCapability('quiz-learn', { mode: 'read', intent: 'coordinate' }), false);
+  assert.equal(linuxPilotAllowsCapability('class-batch', { mode: 'read' }), false);
+});
 
 function payload(overrides = {}) {
   return {

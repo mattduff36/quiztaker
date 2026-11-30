@@ -1,4 +1,4 @@
-import { capabilityManifest, PROTOCOL_VERSION, type JobEnvelope, type JobEventInput } from '@quiztaker/core';
+import { capabilityManifest, linuxPilotAllowsCapability, PROTOCOL_VERSION, type JobEnvelope, type JobEventInput } from '@quiztaker/core';
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { HelperConfig } from './config.js';
@@ -50,8 +50,8 @@ export class ControlPlaneClient {
         version: HELPER_VERSION,
         cdpPort: Number(process.env.PLAYWRIGHT_CDP_PORT || 9222),
         protocolVersion: PROTOCOL_VERSION,
-        capabilities: capabilityManifest(),
-        supportsSelfUpdate: true,
+        capabilities: capabilityManifest().filter(item => process.platform !== 'linux' || linuxPilotAllowsCapability(item.id, { mode: 'read' })),
+        supportsSelfUpdate: process.platform === 'win32',
       }),
     });
     const payload = await response.json().catch(() => null) as { update?: unknown; taskResolved?: unknown } | null;

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
-/** An OS mutex avoids deleting another launch's lock during stale-owner recovery. */
+/** The OS releases the reservation when its holder exits. */
 export async function acquireInstanceLock(helperHome: string): Promise<() => void> {
   const key = createHash('sha256').update(resolve(helperHome).toLowerCase()).digest('hex');
   const script = [
@@ -15,7 +15,10 @@ export async function acquireInstanceLock(helperHome: string): Promise<() => voi
     '  [Console]::In.ReadLine() | Out-Null',
     '} finally { if ($owned) { $mutex.ReleaseMutex() }; $mutex.Dispose() }',
   ].join('\n');
-  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+  const linux = process.platform === 'linux';
+  const holder = spawn(linux ? 'flock' : 'powershell.exe', linux
+    ? ['-n', '-E', '2', join(helperHome, 'helper.lock'), 'sh', '-c', 'printf "LOCKED\\n"; cat >/dev/null']
+    : ['-NoProfile', '-NonInteractive', '-Command', script], {
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -41,9 +44,10 @@ export async function acquireInstanceLock(helperHome: string): Promise<() => voi
         else if (output.includes('BUSY')) { clearTimeout(startupTimer); reject(new Error('Vitriol Helper is already running. Use its existing window.')); }
       });
       holder.once('error', error => { clearTimeout(startupTimer); reject(error); });
-      holder.once('exit', () => {
+      holder.once('exit', (code) => {
         clearTimeout(startupTimer);
-        if (!held) reject(new Error('The helper could not reserve its running instance. Try launching it again.'));
+        if (!held) reject(new Error(linux && code === 2
+          ? 'Vitriol Helper is already running.' : 'The helper could not reserve its running instance. Try launching it again.'));
         else if (!released) {
           console.error('The helper instance reservation was lost. Stopping this helper safely.');
           process.kill(process.pid, 'SIGTERM');

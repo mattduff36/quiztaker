@@ -372,6 +372,25 @@ production. In the preview:
 
 ## Helper recovery and migration
 
+### Linux ARM64 reading pilot
+
+Build the helper with `npm run build --workspace=@quiztaker/helper`, then stage
+it with `node apps/helper/packaging/build-linux-pilot.mjs <absolute-new-directory>`.
+Install the ARM64 Node 22 runtime under `runtime`, the pinned Playwright Chromium
+under `browsers`, and the automation dependencies from within `automation`.
+Install the candidate under `/opt/vitriol-pilot` as root-owned software. Create
+the dedicated `vitriol-pilot` system user and a root-only, 32-byte random file
+at `/etc/vitriol-pilot/pairing-key` for the systemd credential. Pair through
+stdin with `--pair-only` under the same account, helper home and credential
+configured in `vitriol-linux-pilot.service`. Start that unit after pairing.
+
+The pilot accepts browser controls, capture, and explicitly read-only learner
+jobs. Navigate between lessons in the remote browser and resume when prompted.
+Windows self-update and Codex coordination are outside this pilot. Operations
+prefers an online Linux helper and returns to the Windows helper after the Linux
+helper goes offline. Stop only `vitriol-linux-pilot.service` to switch back.
+Keep the existing Windows pairing and profile. Pause active tasks before switching.
+
 For compatibility, Vitriol Helper keeps mutable state under the legacy
 `%LOCALAPPDATA%\QuizTaker Helper\` path. MSI upgrades and uninstall must not
 delete this directory.

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { getCapability, riskLevels, parseLearnerMode, validateCapabilityInput, type PlanProposal, type PlanTarget } from '@quiztaker/core';
+import { getCapability, linuxPilotAllowsCapability, riskLevels, parseLearnerMode, validateCapabilityInput, type PlanProposal, type PlanTarget } from '@quiztaker/core';
 import { capabilityNegotiationError } from '@/lib/capability-negotiation';
 import { assertLearnerDetectionMatch, learnerConstraints, learnerGuidanceText } from '@/lib/learner';
 import {
@@ -32,7 +32,7 @@ export async function createPlan(userId: string, input: CreatePlanInput): Promis
   const capability = getCapability(input.capabilityId);
   if (!capability) throw new Error('Unknown capability');
   if (!parityAllows(capability.id)) throw new Error('This action is disabled');
-  const helperVersion = await assertHelperSupports(userId, input.helperId, capability.id, capability.version);
+  const helperVersion = await assertHelperSupports(userId, input.helperId, capability.id, capability.version, input.capabilityInput);
   const capabilityInput = { ...(input.capabilityInput ?? { capabilityId: capability.id }) };
   const isLearner = capability.id === 'quiz-learn';
   const constraints = isLearner
@@ -181,11 +181,15 @@ export async function assertHelperSupports(
   helperId: string,
   capabilityId: string,
   capabilityVersion: number,
+  capabilityInput?: Record<string, unknown>,
 ): Promise<string> {
-  const helper = await queryOne<{ version: string; protocol_version: number; supported_capabilities: Array<{ id?: string; version?: number }> }>(
-    'select version, protocol_version, supported_capabilities from helpers where id = $1 and user_id = $2',
+  const helper = await queryOne<{ version: string; platform: string; protocol_version: number; supported_capabilities: Array<{ id?: string; version?: number }> }>(
+    'select version, platform, protocol_version, supported_capabilities from helpers where id = $1 and user_id = $2',
     [helperId, userId],
   );
+  if (helper?.platform === 'linux' && !linuxPilotAllowsCapability(capabilityId, capabilityInput)) {
+    throw new Error('The Linux pilot supports reading and browser controls only. Choose a read-only task.');
+  }
   const error = capabilityNegotiationError({
     protocolVersion: helper?.protocol_version ?? 1,
     supported: Array.isArray(helper?.supported_capabilities) ? helper.supported_capabilities : [],

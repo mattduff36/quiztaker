@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -137,6 +137,12 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 export function protectSecret(secret: string): string {
+  if (process.platform === 'linux') {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', linuxPairingKey(), nonce);
+    const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+    return `linux:${Buffer.concat([nonce, cipher.getAuthTag(), encrypted]).toString('base64')}`;
+  }
   if (process.platform !== 'win32') return `plain:${Buffer.from(secret).toString('base64')}`;
   const script = [
     loadDpapiAssembly,
@@ -153,6 +159,13 @@ export function protectSecret(secret: string): string {
 }
 
 export function unprotectSecret(value: string): string {
+  if (process.platform === 'linux') {
+    const packed = value.startsWith('linux:') ? Buffer.from(value.slice(6), 'base64') : Buffer.alloc(0);
+    if (packed.length <= 28) throw new Error('The Linux device needs a fresh pairing.');
+    const decipher = createDecipheriv('aes-256-gcm', linuxPairingKey(), packed.subarray(0, 12));
+    decipher.setAuthTag(packed.subarray(12, 28));
+    return Buffer.concat([decipher.update(packed.subarray(28)), decipher.final()]).toString('utf8');
+  }
   if (value.startsWith('plain:')) return Buffer.from(value.slice(6), 'base64').toString('utf8');
   if (!value.startsWith('dpapi:') || process.platform !== 'win32') {
     throw new Error('The helper credential cannot be decrypted on this platform.');
@@ -169,4 +182,12 @@ export function unprotectSecret(value: string): string {
     encoding: 'utf8',
     windowsHide: true,
   }).trim();
+}
+
+function linuxPairingKey(): Buffer {
+  const directory = process.env.CREDENTIALS_DIRECTORY;
+  if (!directory) throw new Error('The Linux helper needs its systemd pairing credential.');
+  const key = readFileSync(join(directory, 'pairing-key'));
+  if (key.length !== 32) throw new Error('The Linux helper pairing credential must be 32 bytes.');
+  return key;
 }

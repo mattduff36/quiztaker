@@ -41,12 +41,23 @@ let hasReportedConnectionRemediation = false;
 let terminal: HelperTerminal | null = null;
 let restoreConsole: (() => void) | null = null;
 let releaseInstance: (() => void) | null = null;
+const linuxPilot = process.platform === 'linux';
+const pilotReadingActions = new Set(['scroll', 'find-text', 'wait', 'capture', 'verify', 'ask-user']);
+
+function pilotReadingPage(snapshot: LearnerSnapshot): boolean {
+  if (snapshot.question || snapshot.choices?.length) return false;
+  try {
+    const url = new URL(snapshot.url ?? '');
+    return url.protocol === 'https:' && !/\b(?:quiz|exams?|assessments?|attempt)\b/i.test(`${url.pathname} ${snapshot.title ?? ''}`);
+  } catch { return false; }
+}
 
 async function main(): Promise<void> {
+  if (linuxPilot && process.arch !== 'arm64') throw new Error('This Linux pilot requires ARM64.');
   ensureHelperDirectories();
   releaseInstance = await acquireInstanceLock(getHelperHome());
   windowPlacementRestored = restoreHelperWindowPlacement(getHelperHome());
-  await reconcileHelperUpdate(getHelperHome(), HELPER_VERSION);
+  if (!linuxPilot) await reconcileHelperUpdate(getHelperHome(), HELPER_VERSION);
   const args = process.argv.slice(2);
   const launch = resolveHelperLaunch(args);
   const legacyMigration = migrateLegacyConfig();
@@ -55,6 +66,11 @@ async function main(): Promise<void> {
   const savedConfig = readConfig(launch.controlPlaneUrl);
   const shouldPair = args.includes('--pair') || Boolean(launch.pairing);
   const config = shouldPair || !savedConfig ? await pairInteractively(args) : savedConfig;
+  if (args.includes('--pair-only')) {
+    console.log(`Paired ${config.deviceName}.`);
+    releaseInstance?.();
+    return;
+  }
 
   terminal = new HelperTerminal({ helperHome: getHelperHome(), version: HELPER_VERSION });
   restoreConsole = terminal.installConsole();
@@ -148,7 +164,7 @@ async function main(): Promise<void> {
         }
         nextStrategyPullAt = Date.now() + 60_000;
       }
-      if (Date.now() >= nextReleaseCheckAt) {
+      if (!linuxPilot && Date.now() >= nextReleaseCheckAt) {
         const release = await client.getLatestRelease();
         const currentVersion = HELPER_VERSION;
         if (release && isNewerVersion(release.version, currentVersion)) {
@@ -167,7 +183,13 @@ async function main(): Promise<void> {
           const capability = envelope.payload.capabilityId;
           const coordinated = capability === 'quiz-learn' && envelope.payload.input?.mode === 'quiz' && envelope.payload.input.intent === 'coordinate';
           const propose = async (snapshot: unknown) => {
+            if (linuxPilot && !pilotReadingPage(snapshot as LearnerSnapshot)) {
+              return { action: { action: 'ask-user', question: 'Open a lesson or study material outside the assessment before continuing.' } };
+            }
             const decision = await client.proposeLearnerStep(jobId, snapshot);
+            if (linuxPilot && decision.action && !pilotReadingActions.has(String((decision.action as { action?: string }).action))) {
+              return { action: { action: 'ask-user', question: 'Open the next lesson in the remote browser, then resume the reading-only task.' } };
+            }
             if (decision.screenshot === 'accepted') terminal?.activity('Screenshot received by the assistant.');
             if (decision.screenshot === 'omitted') terminal?.activity('Screenshot omitted · the assistant connection does not accept images.', 'warning');
             if (decision.screenshot === 'unconfirmed') terminal?.activity('The assistant did not confirm the screenshot request.', 'warning');

@@ -8,10 +8,10 @@ import { hashPairingCodeForOrigin } from '@/lib/pairing-code';
 const schema = z.object({
   code: z.string().min(6).max(20),
   deviceName: z.string().min(1).max(200),
-  platform: z.literal('win32'),
+  platform: z.enum(['win32', 'linux']),
   architecture: z.enum(['x64', 'arm64']),
   version: z.string().min(1).max(50),
-});
+}).refine(device => device.platform === 'win32' || device.architecture === 'arm64');
 
 export async function POST(request: Request) {
   const parsed = schema.safeParse(await request.json().catch(() => null));

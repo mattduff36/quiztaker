@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   capabilities,
+  linuxPilotAllowsCapability,
   parseLearnerMode,
   normalizeProcessExitCode,
   resolveScriptArgs,
@@ -43,6 +44,12 @@ export function startJob(
   if (!verifyJob(envelope, deviceSecret)) throw new Error('Job signature or capability is invalid.');
   if (hasCompletedNonce(envelope.payload.nonce, envelope.payload.jobId)) {
     throw new Error('Job nonce has already been used.');
+  }
+  if (process.platform === 'linux' && !linuxPilotAllowsCapability(envelope.payload.capabilityId, envelope.payload.input)) {
+    rememberNonce(envelope.payload.nonce, envelope.payload.jobId, true);
+    const completion = sendEvent({ sequence: 1, event: 'failed', occurredAt: new Date().toISOString(), data: { error: 'This operation is outside the Linux pilot read-only policy.' } })
+      .then(() => ({ code: 1, output: '' }));
+    return { child: null, completion, cancel: () => undefined };
   }
   rememberNonce(envelope.payload.nonce, envelope.payload.jobId, false);
 

@@ -40,7 +40,7 @@ export async function createCapabilityPlan(
 ): Promise<PlanProposal> {
   const capability = getCapability(input.capabilityId);
   if (!capability) throw new Error('Unknown capability');
-  await assertHelperSupports(userId, input.helperId, capability.id, capability.version);
+  await assertHelperSupports(userId, input.helperId, capability.id, capability.version, input.capabilityInput);
   if (input.capabilityInput?.target) {
     const session = await latestSession(userId, input.helperId);
     if (!session) throw new Error('Browser target is stale');
