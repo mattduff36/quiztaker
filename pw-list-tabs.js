@@ -4,6 +4,8 @@
  *   node pw-list-tabs.js
  *
  * Prints index, title, url, contextIdx, focus state and live CDP target identity.
+ * If a renderer stalls, loopback Chromium inventory supplies target identities
+ * without renderer-derived focus or context details.
  */
 const { chromium } = require('playwright');
 const { listBrowserTabs } = require('./lib/browser-tabs');

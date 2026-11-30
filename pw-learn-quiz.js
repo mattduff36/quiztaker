@@ -4,7 +4,8 @@
 // Confirmed quiz learner for a tab the hosted detector does not already solve.
 // The script only reads the page and applies actions the control plane has
 // already allowlisted. It has no API key and does not call the control plane.
-// Default read mode collects course material without submitting assessments.
+// Default read mode collects lessons and excludes recognised assessment links,
+// tabs and answer controls.
 // Signed helper job input supplies quiz mode to allow observed quiz submission.
 // Every observed viewport is sent to the provider with saved course context;
 // an ask-user action
