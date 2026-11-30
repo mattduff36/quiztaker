@@ -46,7 +46,7 @@ async function main() {
       console.log(JSON.stringify({ certId: null, reason: 'no-ledetail-tab', url }));
       return;
     }
-    const courses = await readCourseList(landing);
+    const courses = await readCourseList(landing,{strict:process.platform === 'linux'});
     const meta = await readCertMeta(landing);
     console.log(JSON.stringify({
       certId,
