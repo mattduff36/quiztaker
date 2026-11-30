@@ -7,6 +7,10 @@ import { assertRemoteInput, sameRemoteGeometry, type RemoteFrame, type RemoteGeo
 import { getAutomationRoot } from './config.js';
 
 const require=createRequire(import.meta.url);
+// The viewer only sends input from a fresh image. Keep its frame reference
+// long enough for the encrypted command to make the return trip to the VM.
+const FRAME_REFERENCE_MS=16_000;
+const FRAME_REFERENCE_LIMIT=24;
 type BrowserTools={browserTargetId:(page:Page)=>Promise<string>;selectBrowserPage:(pages:Page[],index:number,id:string)=>Promise<Page>};
 export class RemoteBrowser {
   private browser:Browser|null=null;
@@ -61,7 +65,7 @@ export class RemoteBrowser {
     const pageScrollMax=await page.evaluate(()=>Math.min(10_000_000,Math.max(0,(document.scrollingElement?.scrollHeight ?? innerHeight)-innerHeight)));
     const frame:RemoteFrame={frameId:randomUUID(),tabId:this.selected!,geometry,jpeg:jpeg.toString('base64'),tabs,capturedAt:Date.now(),manual,pageScrollMax};
     this.frames.set(frame.frameId,frame);
-    for(const [id,old] of this.frames)if(Date.now()-old.capturedAt>8_000 || this.frames.size>12)this.frames.delete(id);
+    for(const [id,old] of this.frames)if(Date.now()-old.capturedAt>FRAME_REFERENCE_MS || this.frames.size>FRAME_REFERENCE_LIMIT)this.frames.delete(id);
     return frame;
   }
   async input(input:RemoteInput, authorized:()=>boolean,viewOnly=false):Promise<void> {
@@ -69,7 +73,7 @@ export class RemoteBrowser {
     if(viewOnly&&input.type!=='select-tab')throw new Error('View-only access only permits choosing a capture tab');
     const frame=this.frames.get(input.frameId);
     if(!authorized())throw new Error('Manual control expired');
-    if(!frame || Date.now()-frame.capturedAt>8_000 || input.tabId!==this.selected || frame.tabId!==input.tabId
+    if(!frame || Date.now()-frame.capturedAt>FRAME_REFERENCE_MS || input.tabId!==this.selected || frame.tabId!==input.tabId
       || !sameRemoteGeometry(frame.geometry,input.geometry))throw new Error('Browser image is stale. Wait for a fresh image.');
     const browser=await this.connection();
     const page=await this.tabs.selectBrowserPage(browser.contexts().flatMap(context=>context.pages()),0,input.tabId);
