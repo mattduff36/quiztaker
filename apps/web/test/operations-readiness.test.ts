@@ -16,6 +16,7 @@ test('connection status distinguishes absent browser evidence from a disconnecte
   assert.equal(connectionState({ helper: { is_online: true }, session: {} }, false), 'browser-unknown');
   assert.equal(connectionState({ helper: { is_online: true }, session: { cdp_connected: false } }, false), 'browser-offline');
   assert.equal(connectionState({ helper: { is_online: true }, session: { cdp_connected: true } }, false), 'connected');
+  assert.equal(connectionState({ helper: { is_online: true, browser_change_token: 'offline' }, session: { cdp_connected: true } }, false), 'browser-offline');
 });
 
 test('failed context refresh overrides an older connected snapshot', () => {

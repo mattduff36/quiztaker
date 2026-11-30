@@ -19,6 +19,9 @@ Propose each newly discovered idea to the owner and record their decision before
 - Downloads: the NETGEAR guidebook reached the VM Downloads directory, but
   the viewer reported the action as unconfirmed. A navigation that starts
   a browser download should acknowledge the download starting.
+- Browser restart: after updating the helper, an old connected tab snapshot
+  can hide Start browser even when the online helper reports Chromium is
+  offline. Use the current offline signal to offer browser recovery.
 
 ## Shipped in helper/site 1.0.21 on 3 November 2026
 

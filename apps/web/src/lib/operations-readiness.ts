@@ -4,10 +4,11 @@ export function operationNeedsBrowser(capabilityId: string): boolean {
   return !['start-browser', 'cdp-check', 'list-tabs', 'close-browser'].includes(capabilityId);
 }
 
-export function connectionState(context: { helper: { is_online: boolean } | null; session?: { cdp_connected?: boolean } | null } | null, unavailable: boolean): ConnectionState {
+export function connectionState(context: { helper: { is_online: boolean; browser_change_token?: string | null } | null; session?: { cdp_connected?: boolean } | null } | null, unavailable: boolean): ConnectionState {
   if (unavailable) return 'unavailable';
   if (!context) return 'loading';
   if (!context.helper?.is_online) return 'helper-offline';
+  if (context.helper.browser_change_token === 'offline') return 'browser-offline';
   if (!context.session) return 'browser-unknown';
   if (context.session.cdp_connected === true) return 'connected';
   return context.session.cdp_connected === false ? 'browser-offline' : 'browser-unknown';
