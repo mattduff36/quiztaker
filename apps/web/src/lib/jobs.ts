@@ -1,6 +1,7 @@
 import {armTaskFollowup,cancelTaskFollowup} from '@/lib/task-followup';
 import { saveQuickScrapeMaterial } from '@/lib/learner-memory';
 import { createHash, randomUUID } from 'node:crypto';
+import { isOperationalHelper } from '@/lib/helper-policy';
 import { put } from '@vercel/blob';
 import {
   authorizeRun,
@@ -68,6 +69,7 @@ export async function createJob(userId: string, planId: string,workflowOwner:Wor
   );
   if (!rawPlan) throw new Error('Plan not found');
   let plan = mapPlan(rawPlan);
+  if (!isOperationalHelper(plan.helperId)) throw new Error('Choose the active VM helper.');
   const capability = getCapability(plan.capabilityId);
   if (capability && !capability.requiresConfirmation && !plan.confirmed) {
     rawPlan = await queryOne<Record<string, unknown>>(

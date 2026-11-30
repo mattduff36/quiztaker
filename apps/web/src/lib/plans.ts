@@ -9,6 +9,7 @@ import {
   parseLearnerObjective,
 } from '@/lib/learner-memory';
 import { parityAllows } from '@/lib/parity';
+import { isOperationalHelper } from '@/lib/helper-policy';
 import { queryOne, queryRows } from '@/lib/db';
 
 export interface CreatePlanInput {
@@ -43,7 +44,7 @@ export async function createPlan(userId: string, input: CreatePlanInput): Promis
     if (capabilityInput.intent === 'coordinate') {
       const [major = 0, minor = 0, patch = 0] = helperVersion.split('.').map(Number);
       if (!(major > 1 || (major === 1 && (minor > 0 || (minor === 0 && patch >= 32))))) {
-        throw new Error('Update Vitriol Helper to v1.0.32 or later to co-ordinate with ChatGPT.');
+        throw new Error('Update Vitriol Helper to v1.0.32 or later to co-ordinate with Codex.');
       }
     }
     capabilityInput.mode = parseLearnerMode(capabilityInput.mode);
@@ -183,12 +184,13 @@ export async function assertHelperSupports(
   capabilityVersion: number,
   capabilityInput?: Record<string, unknown>,
 ): Promise<string> {
+  if (!isOperationalHelper(helperId)) throw new Error('Choose the active VM helper.');
   const helper = await queryOne<{ version: string; platform: string; protocol_version: number; supported_capabilities: Array<{ id?: string; version?: number }> }>(
     'select version, platform, protocol_version, supported_capabilities from helpers where id = $1 and user_id = $2',
     [helperId, userId],
   );
   if (helper?.platform === 'linux' && !linuxPilotAllowsCapability(capabilityId, capabilityInput)) {
-    throw new Error('The Linux pilot supports reading and browser controls only. Choose a read-only task.');
+    throw new Error('The VM does not support this action, or assessment approval is missing.');
   }
   const error = capabilityNegotiationError({
     protocolVersion: helper?.protocol_version ?? 1,

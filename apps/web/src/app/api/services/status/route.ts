@@ -1,3 +1,4 @@
+import { vmHelperId } from '@/lib/helper-policy';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { queryOne } from '@/lib/db';
@@ -31,9 +32,9 @@ export async function GET() {
            and not(capability_id=any($2::text[]))
            order by created_at desc,id desc limit 1
          ) t on true
-         where h.user_id = $1 and h.revoked_at is null
+         where h.user_id = $1 and h.revoked_at is null and ($3::text is null or h.id::text = $3)
          order by (h.is_online is true) desc, (live.platform = 'linux') desc,
-                  h.last_seen_at desc nulls last limit 1`, [user.id, MAINTENANCE_CAPABILITIES]),
+                  h.last_seen_at desc nulls last limit 1`, [user.id, MAINTENANCE_CAPABILITIES, vmHelperId()]),
       readPublicLlmConnection(user.id),
     ]);
     const snapshot: ServiceStatusSnapshot = {

@@ -1,3 +1,4 @@
+import { vmHelperId } from '@/lib/helper-policy';
 import Link from 'next/link';
 import {
   BookOpenText,
@@ -26,6 +27,7 @@ export function AppShell(props: {
   email: string;
   children: React.ReactNode;
 }) {
+  const vmOnly = Boolean(vmHelperId());
   return (
     <div className="min-h-screen bg-[#e9eff1] lg:grid lg:grid-cols-[250px_1fr]">
       <aside className="border-b border-slate-800 bg-slate-950 text-slate-300 lg:sticky lg:top-0 lg:h-screen lg:border-b-0 lg:border-r">
@@ -43,14 +45,14 @@ export function AppShell(props: {
           </Link>
         </div>
         <nav aria-label="Primary navigation" className="flex gap-1 overflow-x-auto px-3 pb-4 lg:block lg:space-y-1 lg:px-4">
-          {navigation.map(({ href, label, icon: Icon }) => (
+          {navigation.filter(item => !vmOnly || item.href !== '/download').map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
               href={href}
               className="flex shrink-0 items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition hover:bg-white/8 hover:text-white"
             >
               <Icon className="size-4 text-cyan-400" />
-              {label}
+              {vmOnly && href === '/helper' ? 'VM helper' : label}
             </Link>
           ))}
         </nav>

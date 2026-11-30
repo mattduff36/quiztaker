@@ -62,7 +62,7 @@ const CDP_URL = process.env.PLAYWRIGHT_CDP_URL || 'http://127.0.0.1:9222';
 const MAX_STEPS = 80;
 const SUBMIT_LABEL = /\b(submit|finish|end test|end quiz|grade)\b/i;
 const UNSAFE_LABEL = /\b(log\s*out|sign\s*out|sign\s*in|log\s*in|password|account|payment|purchase|buy|delete|remove|unsubscribe|exit|close browser)\b/i;
-const ASSESSMENT_START_LABEL = /\b(?:(?:start|begin|launch|take)(?:\s+the)?\s+(?:test|quiz|assessment)|retake|retry)\b/i;
+const ASSESSMENT_START_LABEL = /\b(?:(?:start|begin|launch|take|attempt)(?:\s+the)?\s+(?:test|quiz|exam|assessment)|retake|retry)\b/i;
 const NAVIGATION_LABEL = /^(next(?: page| slide)?|continue|back|previous(?: page| slide)?|ok|close|start(?: course| module)?|begin|launch(?: course| module)?|resume|menu|home|contents)$/i;
 const OPEN_TOPIC_LABEL = /^Open topic: .{1,140}$/;
 const COURSE_INTERACTION_LABEL = /^Course interaction: \d+_\d+_click_?\d+$/;
@@ -1316,7 +1316,7 @@ function finish(completed, reason, result, courseResult) {
 async function main() {
   const options = parseLearnQuizArgs(process.argv);
   const mode = process.env.VITRIOL_LEARNER_MODE === 'quiz' ? 'quiz' : 'read';
-  const coordinated = mode === 'quiz' && process.env.VITRIOL_COORDINATE === '1';
+  const coordinated = process.env.VITRIOL_COORDINATE === '1';
   const browser = await chromium.connectOverCDP(CDP_URL);
   let reader = null;
   let landing = null;

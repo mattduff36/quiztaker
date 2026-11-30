@@ -1,3 +1,4 @@
+import { vmHelperId } from '@/lib/helper-policy';
 import {readTaskFollowup} from '@/lib/task-followup';
 import { NextResponse } from 'next/server';
 import { capabilityManifest } from '@quiztaker/core';
@@ -37,11 +38,11 @@ export async function GET() {
             helpers.update_phase, helpers.update_phase_version, helpers.update_phase_updated_at
      from helper_presence presence
      join helpers on helpers.id = presence.id
-     where presence.user_id = $1 and presence.revoked_at is null
+     where presence.user_id = $1 and presence.revoked_at is null and ($2::text is null or presence.id::text = $2)
      order by (presence.is_online is true) desc,
               (helpers.platform = 'linux') desc, presence.last_seen_at desc nulls last
      limit 1`,
-    [user.id],
+    [user.id, vmHelperId()],
   );
   const llm = await learnerStatus(user.id);
   if (!helper) {
@@ -81,7 +82,7 @@ export async function GET() {
     readOperatorActivity(user.id,helperId),
     readLatestTask(user.id,helperId),
   ]);
-  const release = await getLatestHelperRelease().catch(() => null);
+  const release = vmHelperId() ? null : await getLatestHelperRelease().catch(() => null);
   const helperUpdate = describeHelperUpdate({
     currentVersion: String(helper.version ?? '0.0.0'),
     protocolVersion: Number(helper.protocol_version ?? 1),
@@ -95,6 +96,7 @@ export async function GET() {
   });
   return NextResponse.json({
     helper,
+    vmOnly: Boolean(vmHelperId()),
     appBuild:process.env.VERCEL_GIT_COMMIT_SHA??null,
     followup:await readTaskFollowup(user.id,helperId),
     operatorActivity: activity,

@@ -47,6 +47,7 @@ try {
     'operations_drafts',
     'operations_requests',
     'operations_followups',
+    'codex_coordination',
   ];
   const tables = await sql`
     select tablename from pg_tables

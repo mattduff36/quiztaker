@@ -1,3 +1,4 @@
+import { vmHelperId } from '@/lib/helper-policy';
 import { NextResponse } from 'next/server';
 import { getServerEnv } from '@/lib/env';
 import { isTrustedBrowserDownload } from '@/lib/helper-update';
@@ -6,6 +7,7 @@ import { getLatestHelperRelease } from '@/lib/releases';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
+  if (vmHelperId()) return new Response(null, { status: 410, headers: { 'Cache-Control': 'no-store' } });
   const release = await getLatestHelperRelease({ fresh: true });
   if (!release) {
     return NextResponse.json(

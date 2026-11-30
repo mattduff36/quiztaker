@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { parseLearnerAction, type LearnerAction, type LearnerSnapshot } from '@quiztaker/core';
+import { parseLearnerAction, type LearnerAction, type LearnerMode, type LearnerSnapshot } from '@quiztaker/core';
 import { sanitizeLogValue } from './terminal-ui.js';
+import type { ControlPlaneClient } from './client.js';
 
 interface Connection {
   id: string;
@@ -11,6 +12,51 @@ interface Connection {
 }
 
 export type LearnerDecision = { action?: unknown; stop?: boolean; error?: string };
+
+export async function askHostedCoordinator(
+  client: ControlPlaneClient,
+  jobId: string,
+  snapshot: LearnerSnapshot,
+  reason: string,
+  mode: LearnerMode,
+  cancelled: () => boolean,
+  showExchange: (line: string) => void,
+): Promise<LearnerAction | undefined> {
+  const requestId = randomUUID();
+  const binding = { jobId, requestId };
+  const expiresAt = Date.now() + 70_000;
+  // Share only visible course material and observation-bound identifiers.
+  const controls = (items: LearnerSnapshot['buttons']) =>
+    items?.slice(0, 120).map(({ id, name, kind }) => ({ id, name: name.slice(0, 180), kind }));
+  const observation = sanitizeLogValue({
+    mode, reason: reason.slice(0, 500), title: snapshot.title?.slice(0, 300),
+    text: snapshot.text?.slice(0, 10_000),
+    question: snapshot.question && { ...snapshot.question, stem: snapshot.question.stem.slice(0, 2_000) },
+    buttons: controls(snapshot.buttons), choices: controls(snapshot.choices),
+    fields: snapshot.fields?.slice(0, 30).map(({ id, name }) => ({ id, name: name.slice(0, 180) })),
+    answerPageId: snapshot.answerPageId,
+  });
+  try {
+    const state = await client.exchangeCoordination({ kind: 'request', ...binding, observation });
+    if (!state.connected) return;
+    showExchange('Vitriol sent a request to Codex.');
+    while (Date.now() < expiresAt && !cancelled()) {
+      const reply = await client.exchangeCoordination({ kind: 'poll', ...binding });
+      if (!reply.connected) return;
+      if (reply.action && !cancelled() && Date.now() < expiresAt) {
+        const parsed = parseLearnerAction(reply.action, snapshot, { mode });
+        if (!parsed.ok) return;
+        showExchange(`Codex replied · ${describeReply(parsed.action, snapshot)}`);
+        return parsed.action;
+      }
+      await delay(1_500);
+    }
+  } catch {
+    showExchange('Codex coordination is unavailable.');
+  } finally {
+    await client.exchangeCoordination({ kind: 'close', ...binding }).catch(() => {});
+  }
+}
 
 async function readJson(file: string): Promise<unknown> {
   try {
@@ -45,6 +91,7 @@ export async function askCoordinator(
   timeoutMs = 70_000,
   cancelled?: () => boolean,
   showExchange?: (line: string) => void,
+  mode: LearnerMode = 'quiz',
 ): Promise<LearnerAction | undefined> {
   const directory = join(home, 'coordination');
   const connection = await readJson(join(directory, 'connection.json')) as Connection | null;
@@ -70,7 +117,7 @@ export async function askCoordinator(
     while (Date.now() < expiresAt && !cancelled?.()) {
       const value = await readJson(reply) as { id?: string; connectionId?: string; action?: unknown } | null;
       if (value?.id === id && value.connectionId === connection.id && Date.now() < expiresAt && !cancelled?.()) {
-        const checked = parseLearnerAction(value.action, snapshot, { mode: 'quiz' });
+        const checked = parseLearnerAction(value.action, snapshot, { mode });
         if (checked.ok) {
           showExchange?.(`ChatGPT → Vitriol · ${describeReply(checked.action, snapshot)}`);
           return checked.action;
@@ -107,7 +154,7 @@ export async function coordinateDecision(
   if (!decision.stop && (coordinationStart === true || (decision.action as { action?: string } | undefined)?.action === 'ask-user')) {
     const question = (decision.action as { question?: string } | undefined)?.question;
     const action = await ask(observation, typeof question === 'string' ? question : 'Review the starting page and propose the next course step.');
-    return { action: action ?? {action:'ask-user',question:'ChatGPT is not connected or did not respond. Connect your active Codex chat, then resume from this page, or choose Work independently. The assessment has not been restarted.'} };
+    return { action: action ?? {action:'ask-user',question:'Codex is not connected or did not respond. Connect your active Codex chat, then resume from this page, or choose Work independently.'} };
   }
   return decision;
 }

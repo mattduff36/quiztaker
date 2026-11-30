@@ -10,6 +10,7 @@ import { requireAuthenticatedUser } from '@/lib/auth';
 import { queryRows } from '@/lib/db';
 import { readLearnerInstructions } from '@/lib/learner-preferences';
 import { LLM_PROVIDER_OPTIONS, readPublicLlmConnection } from '@/lib/llm-provider';
+import { vmHelperId } from '@/lib/helper-policy';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +23,7 @@ export default async function SettingsPage() {
   const user = await requireAuthenticatedUser();
   const llm = await readPublicLlmConnection(user.id);
   const learnerInstructions = await readLearnerInstructions(user.id);
+  const vmId = vmHelperId();
   const helpers = await queryRows<{
     id: string;
     device_name: string;
@@ -31,9 +33,9 @@ export default async function SettingsPage() {
   }>(
     `select id, device_name, platform, architecture, version
      from helpers
-     where user_id = $1 and revoked_at is null
+     where user_id = $1 and revoked_at is null and ($2::text is null or id::text = $2)
      order by paired_at desc`,
-    [user.id],
+    [user.id, vmId],
   );
   return (
     <AppShell email={user.email}>
@@ -52,7 +54,7 @@ export default async function SettingsPage() {
                   <h2 className="font-semibold text-slate-950">{helper.device_name}</h2>
                   <p className="mt-1 font-mono text-[11px] text-slate-500">{helper.platform}/{helper.architecture} · v{helper.version}</p>
                 </div>
-                <RevokeHelperButton helperId={helper.id} />
+                {!vmId && <RevokeHelperButton helperId={helper.id} />}
               </div>
             )) : <p className="p-6 text-sm text-slate-500">No active helper is paired.</p>}
           </Panel>

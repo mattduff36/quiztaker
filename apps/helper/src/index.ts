@@ -25,14 +25,14 @@ import { HELPER_VERSION } from './version.js';
 import { helperUpdateError, helperUpdateProgress, installHelperUpdate, isNewerVersion, reconcileHelperUpdate, type HelperUpdatePhase } from './updater.js';
 import { minimizeHelperWindow, shouldAutoMinimize } from './windows.js';
 import { HelperTerminal } from './terminal-ui.js';
-import { askCoordinator, coordinateDecision } from './coordination.js';
+import { askCoordinator, askHostedCoordinator, coordinateDecision } from './coordination.js';
 import { restoreHelperWindowPlacement } from './window-placement.js';
 import {BrowserChanges} from './browser-changes.js';
 import { RemoteBroker } from './remote.js';
 
 let isStopping = false;
 let hasAnnouncedOnline = false;
-let runningJob: { jobId: string; run: RunningJob; cancelRequested: boolean } | null = null;
+let runningJob: { jobId: string; capability: string; run: RunningJob; cancelRequested: boolean } | null = null;
 let attentionJobId: string | null = null;
 let windowPlacementRestored = false;
 let nextStrategyPullAt = 0;
@@ -42,7 +42,6 @@ let terminal: HelperTerminal | null = null;
 let restoreConsole: (() => void) | null = null;
 let releaseInstance: (() => void) | null = null;
 const linuxPilot = process.platform === 'linux';
-const pilotReadingActions = new Set(['scroll', 'find-text', 'wait', 'capture', 'verify', 'ask-user']);
 
 function pilotReadingPage(snapshot: LearnerSnapshot): boolean {
   if (snapshot.question || snapshot.choices?.length) return false;
@@ -87,7 +86,8 @@ async function main(): Promise<void> {
 
   const client = new ControlPlaneClient(config, terminal);
   const remote=new RemoteBroker(config.helperId,input=>client.remoteExchange(input),
-    ()=>!runningJob&&!isStopping,message=>terminal?.activity(message));
+    () => !isStopping && (!runningJob || (linuxPilot && runningJob.capability === 'quick-scrape')),
+    message => terminal?.activity(message));
   remote.start();
   const browserChanges=new BrowserChanges(Number(process.env.PLAYWRIGHT_CDP_PORT||9222));
   const historySync = new LocalHistorySync(
@@ -181,15 +181,10 @@ async function main(): Promise<void> {
         if (envelope) {
           const jobId = envelope.payload.jobId;
           const capability = envelope.payload.capabilityId;
-          const coordinated = capability === 'quiz-learn' && envelope.payload.input?.mode === 'quiz' && envelope.payload.input.intent === 'coordinate';
+          const learnerMode = envelope.payload.input?.mode === 'quiz' ? 'quiz' : 'read';
+          const coordinated = capability === 'quiz-learn' && envelope.payload.input?.intent === 'coordinate';
           const propose = async (snapshot: unknown) => {
-            if (linuxPilot && !pilotReadingPage(snapshot as LearnerSnapshot)) {
-              return { action: { action: 'ask-user', question: 'Open a lesson or study material outside the assessment before continuing.' } };
-            }
             const decision = await client.proposeLearnerStep(jobId, snapshot);
-            if (linuxPilot && decision.action && !pilotReadingActions.has(String((decision.action as { action?: string }).action))) {
-              return { action: { action: 'ask-user', question: 'Open the next lesson in the remote browser, then resume the reading-only task.' } };
-            }
             if (decision.screenshot === 'accepted') terminal?.activity('Screenshot received by the assistant.');
             if (decision.screenshot === 'omitted') terminal?.activity('Screenshot omitted · the assistant connection does not accept images.', 'warning');
             if (decision.screenshot === 'unconfirmed') terminal?.activity('The assistant did not confirm the screenshot request.', 'warning');
@@ -208,19 +203,22 @@ async function main(): Promise<void> {
             (event) => client.sendEvent(jobId, event),
             {
               onProgress: (message) => terminal?.activity(message),
-              proposeLearnerStep: (snapshot) => coordinated
-                ? coordinateDecision(
-                    propose,
-                    (view, reason) => askCoordinator(getHelperHome(), jobId, view, reason, 70_000,
-                      () => isStopping || runningJob?.jobId !== jobId || runningJob.cancelRequested,
-                      line => terminal?.activity(line)),
-                    snapshot as LearnerSnapshot,
-                  )
-                : propose(snapshot),
+              proposeLearnerStep: (snapshot) => {
+                const view = snapshot as LearnerSnapshot;
+                if (linuxPilot && learnerMode === 'read' && !pilotReadingPage(view)) {
+                  return Promise.resolve({ action: { action: 'ask-user', question: 'Open a lesson or study material outside the assessment before continuing.' } });
+                }
+                if (!coordinated) return propose(snapshot);
+                const cancelled = () => isStopping || runningJob?.jobId !== jobId || runningJob.cancelRequested;
+                const progress = (line: string) => terminal?.activity(line);
+                return coordinateDecision(propose, (page, reason) => linuxPilot
+                  ? askHostedCoordinator(client, jobId, page, reason, learnerMode, cancelled, progress)
+                  : askCoordinator(getHelperHome(), jobId, page, reason, 70_000, cancelled, progress, learnerMode), view);
+              },
               isCancellationRequested: () => client.isCancellationRequested(jobId),
             },
           );
-          const activeJob = { jobId, run, cancelRequested: false };
+          const activeJob = { jobId, capability, run, cancelRequested: false };
           runningJob = activeJob;
           if (action) terminal.activity(`Working · ${action}`);
           void monitorCancellation(client, activeJob);

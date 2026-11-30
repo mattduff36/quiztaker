@@ -1,3 +1,5 @@
+import { redirect } from 'next/navigation';
+import { vmHelperId } from '@/lib/helper-policy';
 import type { Metadata } from 'next';
 import { AlertTriangle, Archive, CheckCircle2, Download, ShieldAlert } from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
@@ -15,6 +17,7 @@ export const metadata: Metadata = {
 
 export default async function DownloadPage() {
   const user = await requireAuthenticatedUser();
+  if (vmHelperId()) redirect('/helper');
   const release = await getLatestHelperRelease();
   return (
     <AppShell email={user.email}>

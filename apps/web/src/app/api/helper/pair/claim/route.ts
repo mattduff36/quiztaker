@@ -4,6 +4,7 @@ import { deriveHelperSecret } from '@quiztaker/core';
 import { queryOne } from '@/lib/db';
 import { getServerEnv } from '@/lib/env';
 import { hashPairingCodeForOrigin } from '@/lib/pairing-code';
+import { vmHelperId } from '@/lib/helper-policy';
 
 const schema = z.object({
   code: z.string().min(6).max(20),
@@ -14,6 +15,7 @@ const schema = z.object({
 }).refine(device => device.platform === 'win32' || device.architecture === 'arm64');
 
 export async function POST(request: Request) {
+  if (vmHelperId()) return NextResponse.json({ error: 'Vitriol is pinned to the paired VM.' }, { status: 403 });
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'Invalid pairing request' }, { status: 400 });
   try {

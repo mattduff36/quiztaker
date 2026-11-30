@@ -372,7 +372,7 @@ production. In the preview:
 
 ## Helper recovery and migration
 
-### Linux ARM64 reading pilot
+### Linux ARM64 VM helper
 
 Build the helper with `npm run build --workspace=@quiztaker/helper`, then stage
 it with `node apps/helper/packaging/build-linux-pilot.mjs <absolute-new-directory>`.
@@ -384,12 +384,19 @@ at `/etc/vitriol-pilot/pairing-key` for the systemd credential. Pair through
 stdin with `--pair-only` under the same account, helper home and credential
 configured in `vitriol-linux-pilot.service`. Start that unit after pairing.
 
-The pilot accepts browser controls, capture, and explicitly read-only learner
-jobs. Navigate between lessons in the remote browser and resume when prompted.
-Windows self-update and Codex coordination are outside this pilot. Operations
-prefers an online Linux helper and returns to the Windows helper after the Linux
-helper goes offline. Stop only `vitriol-linux-pilot.service` to switch back.
-Keep the existing Windows pairing and profile. Pause active tasks before switching.
+Set the production-only `VITRIOL_VM_HELPER_ID` to the account's paired VM
+helper UUID. Operations, pairing, and job admission then use that device.
+Use **Operations → View Browser** to see or control the persistent VM browser.
+Use **VM helper → Create connection** to copy a short-lived prompt into an
+active Codex chat. The hosted exchange accepts one reply for each pending
+observation, and the helper validates the reply before acting.
+
+Reading and passive recording use the same VM browser. Normal quiz actions
+require explicit task approval. The Linux package is updated through the
+VM service. To recover Windows, restore the pre-cutover Vercel deployment
+and start the original paired Windows helper. For an ongoing rollback,
+remove the production pin before building another Windows-enabled release.
+Preserve the original helper pairing, browser profile and account history.
 
 For compatibility, Vitriol Helper keeps mutable state under the legacy
 `%LOCALAPPDATA%\QuizTaker Helper\` path. MSI upgrades and uninstall must not

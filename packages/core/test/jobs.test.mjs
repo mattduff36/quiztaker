@@ -8,7 +8,10 @@ test('Linux pilot requires an explicitly read-only learner and excludes course c
   assert.equal(linuxPilotAllowsCapability('quiz-learn', { mode: 'read' }), true);
   assert.equal(linuxPilotAllowsCapability('quiz-learn'), false);
   assert.equal(linuxPilotAllowsCapability('quiz-learn', { mode: 'quiz' }), false);
-  assert.equal(linuxPilotAllowsCapability('quiz-learn', { mode: 'read', intent: 'coordinate' }), false);
+  assert.equal(linuxPilotAllowsCapability('quiz-learn', { mode: 'read', intent: 'coordinate' }), true);
+  assert.equal(linuxPilotAllowsCapability('quiz-learn', { mode: 'quiz', assessmentApproved: true }), true);
+  assert.equal(linuxPilotAllowsCapability('quick-scrape'), true);
+  assert.equal(linuxPilotAllowsCapability('scorm-complete'), false);
   assert.equal(linuxPilotAllowsCapability('class-batch', { mode: 'read' }), false);
 });
 

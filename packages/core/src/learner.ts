@@ -22,7 +22,7 @@ export const learnerActions = new Set([
 const deniedLearnerActions = new Set(['exit', 'submit', 'launch', 'scorm-complete']);
 const submitLabel = /\b(submit|finish|end test|end quiz|grade)\b/i;
 const navigationLabel = /^(next(?: page| slide)?[ »›→]*|continue|back|previous(?: page| slide)?|ok|close|start(?: course| module)?|begin|launch(?: course| module)?|resume|menu|home|contents)$/i;
-const assessmentStartLabel = /\b(?:(?:start|begin|launch|take)(?:\s+the)?\s+(?:test|quiz|assessment)|retake|retry)\b/i;
+const assessmentStartLabel = /\b(?:(?:start|begin|launch|take|attempt)(?:\s+the)?\s+(?:test|quiz|assessment|exam)|reattempt|retake|retry)\b/i;
 const openTopicLabel = /^Open topic: .{1,140}$/;
 const courseInteractionLabel = /^Course interaction: \d+_\d+_click_?\d+$/;
 const coursePlayerLabel = /^Course player: (?:Exit|Confirm exit|Cancel exit)$/;
@@ -80,7 +80,7 @@ export function parseLearnerMode(value: unknown): LearnerMode {
 }
 export function parseLearnerIntent(value: unknown, mode: LearnerMode): LearnerIntent | undefined {
   if (value == null) return undefined;
-  if ((value !== 'read-and-assess' && value !== 'coordinate') || mode !== 'quiz') throw new Error('Learner intent is invalid for this mode');
+  if (value !== 'coordinate' && (value !== 'read-and-assess' || mode !== 'quiz')) throw new Error('Learner intent is invalid for this mode');
   return value;
 }
 

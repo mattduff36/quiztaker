@@ -1,6 +1,7 @@
 import { REMOTE_LEASE_MS, validRemotePublicKey, validSealedRemote, type SealedRemote } from '@quiztaker/core/remote';
 import { queryRows, withTransaction, type SqlQuery } from '@/lib/db';
 import { operatorActivity } from '@/lib/operator-activity';
+import { isOperationalHelper, vmHelperId } from '@/lib/helper-policy';
 const relayDatabase={transaction:withTransaction,pause:(userId:string,helperId:string)=>operatorActivity(userId,helperId,'pause')};
 
 export interface RemoteRow {
@@ -9,6 +10,7 @@ export interface RemoteRow {
   command_seq: number; acknowledged_seq: number; status: string; expires_at: string;
 }
 async function ownHelper(sql: SqlQuery, userId: string, helperId: string) {
+  if (!isOperationalHelper(helperId)) throw new Error('Choose the active VM helper.');
   const [helper] = await sql<{ remote_session_id: string | null; remote_lease_until: string | null }>(
     'select remote_session_id,remote_lease_until from helpers where id=$1 and user_id=$2 and revoked_at is null for update', [helperId,userId]);
   if (!helper) throw new Error('Helper not found');
@@ -25,13 +27,19 @@ export async function remoteViewer(userId: string, input: {
 },deps=relayDatabase) {
   // Use the ordinary cancellation path before reserving control. Never call it while holding helpers.
   if (input.action === 'control') {
-    await deps.transaction(async sql=>{
+    const recording = await deps.transaction(async sql=>{
       await ownHelper(sql,userId,input.helperId);
       const [owned]=await sql('select id from remote_sessions where id=$1 and user_id=$2 and helper_id=$3 and client_id=$4 and expires_at>now()',
         [input.sessionId,userId,input.helperId,input.clientId]);
       if(!owned)throw new Error('Browser viewer expired. Reconnect.');
+      if (vmHelperId() !== input.helperId) return false;
+      const [active] = await sql<{ passive: boolean }>(
+        `select count(*)>0 and bool_and(capability_id='quick-scrape') as passive from jobs
+         where user_id=$1 and helper_id=$2 and status in ('queued','dispatched','running')`,
+        [userId,input.helperId]);
+      return active?.passive === true;
     });
-    await deps.pause(userId,input.helperId);
+    if (!recording) await deps.pause(userId,input.helperId);
   }
   return deps.transaction(async sql => {
     const helper = await ownHelper(sql,userId,input.helperId);
@@ -93,7 +101,8 @@ export async function remoteHelper(userId:string,helperId:string,input:{
     await prune(sql,helperId,userId);
     const sessions=await sql<RemoteRow>('select * from remote_sessions where helper_id=$1 and user_id=$2 order by id for update',[helperId,userId]);
     const leaseLive=Boolean(helper.remote_lease_until && new Date(helper.remote_lease_until).getTime()>Date.now());
-    const [active]=await sql(`select id from jobs where helper_id=$1 and user_id=$2 and status in ('dispatched','running') limit 1`,[helperId,userId]);
+    const activeFilter = vmHelperId() === helperId ? " and capability_id<>'quick-scrape'" : '';
+    const [active]=await sql(`select id from jobs where helper_id=$1 and user_id=$2 and status in ('dispatched','running')${activeFilter} limit 1`,[helperId,userId]);
     const idle=input.idle && !active;
     if(leaseLive && !helper.remote_session_id && idle) {
       await sql('update helpers set remote_lease_until=null where id=$1 and user_id=$2',[helperId,userId]);

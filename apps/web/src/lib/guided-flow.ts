@@ -94,7 +94,7 @@ export function learnerStopMessage(output: string): string | null {
   let reason: unknown;
   try { reason = JSON.parse(line?.slice('AUTOMATION_RESULT '.length) || 'null')?.failures?.[0]?.reason; } catch { /* Legacy runs may only have a browser error. */ }
   if (reason === 'blocked-control' || /locator\.click: Timeout|intercepts pointer events/i.test(output)) {
-    return 'Vitriol could not click the course control. The page was left open. Try opening the next page manually or use Co-ordinate with ChatGPT.';
+    return 'Vitriol could not click the course control. The page was left open. Try opening the next page manually or use Co-ordinate with Codex.';
   }
   if (reason === 'quiz-failed') return 'The assessment showed a failed result. Review the feedback in the course browser.';
   if (reason === 'step-cap') return 'Vitriol reached the step limit for this run. Continue from the current page in the course browser.';

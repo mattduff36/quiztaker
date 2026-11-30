@@ -92,6 +92,13 @@ export class ControlPlaneClient {
     return response.json();
   }
 
+  async exchangeCoordination(input: Record<string, unknown>): Promise<{ connected?: boolean; action?: unknown }> {
+    const response = await this.request('/api/helper/coordination', {
+      method: 'POST', body: JSON.stringify(input),
+    }, 8_000);
+    return response.status === 204 ? {} : response.json();
+  }
+
   async isCancellationRequested(jobId: string): Promise<boolean> {
     const response = await this.request(`/api/helper/jobs/${encodeURIComponent(jobId)}/status`, {
       method: 'GET',

@@ -1,3 +1,4 @@
+import { vmHelperId } from '@/lib/helper-policy';
 import type { Metadata } from 'next';
 import { requireAuthenticatedUser } from '@/lib/auth';
 import { queryOne } from '@/lib/db';
@@ -25,18 +26,18 @@ export default async function Home() {
   const helper = await queryOne<HelperPresence>(
     `select presence.* from helper_presence presence
      join helpers on helpers.id = presence.id
-     where presence.user_id = $1 and presence.revoked_at is null
+     where presence.user_id = $1 and presence.revoked_at is null and ($2::text is null or presence.id::text = $2)
      order by (presence.is_online is true) desc,
               (helpers.platform = 'linux') desc, presence.last_seen_at desc nulls last
      limit 1`,
-    [user.id],
+    [user.id, vmHelperId()],
   );
 
   return (
     <AppShell email={user.email}>
       <PageFrame title="Operations" compact>
         {!helper ? (
-          <HelperWelcome helper={null}/>
+          vmHelperId() ? <p role="status">The VM helper is unavailable.</p> : <HelperWelcome helper={null}/>
         ) : (
           <>
             <OperationsClient helperId={String(helper.id)} />

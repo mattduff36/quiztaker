@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { queryOne, queryRows } from '@/lib/db';
 import { hasValidRequestOrigin } from '@/lib/security';
+import { vmHelperId } from '@/lib/helper-policy';
 
 export async function POST(
   request: Request,
@@ -15,8 +16,9 @@ export async function POST(
     `update plans
      set confirmed = true, confirmed_at = now()
      where id = $1 and user_id = $2 and consumed = false and expires_at > now()
+       and ($3::text is null or helper_id::text = $3)
      returning id, attempt_id`,
-    [planId, user.id],
+    [planId, user.id, vmHelperId()],
   );
   if (!data) {
     return NextResponse.json({ error: 'Plan not found, consumed, or expired' }, { status: 404 });

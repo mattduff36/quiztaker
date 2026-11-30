@@ -49,6 +49,7 @@ interface DetectionSnapshot {
 }
 
 interface ContextResponse {
+  vmOnly?: boolean;
   appBuild?:string|null;
   followup?:import('@/lib/task-followup-policy').TaskFollowup|null;
   courseCoverage?: import('@/lib/course-coverage').CourseCoverage[];
@@ -676,7 +677,7 @@ function OperationsSession(props:{helperId:string}) {
       {surface==='browser'||browserFloating?(supportsRemoteHelper(context?.helper?.version)?<RemoteBrowserView helperId={props.helperId} floating={browserFloating&&surface==='task'} onFloat={()=>{setBrowserFloating(true);setSurface('task');}} onExpand={()=>setSurface('browser')} onClose={()=>setBrowserFloating(false)} selectedCdpTargetId={shared.draft.selectedCdpTarget||selected?.cdpTargetId} onManual={()=>void load()} onTab={id=>{
         const tab=session?.tabs.find(tab=>tab.cdpTargetId===id);
         shared.edit({selectedTarget:tab?.targetId??'',selectedCdpTarget:id,chosenIntent:null});
-      }}/>:<section className="rounded-xl border border-slate-300 bg-white p-5"><h2 className="text-xl font-semibold">Update your helper to view the browser</h2><p className="mt-2 text-sm leading-6 text-slate-700">The live browser connection needs Vitriol Helper {REMOTE_HELPER_MIN_VERSION} or later.</p><a href="/helper" className="mt-4 inline-flex min-h-11 items-center font-semibold text-cyan-800 underline">Open Local helper</a></section>):null}
+      }}/>:<section className="rounded-xl border border-slate-300 bg-white p-5"><h2 className="text-xl font-semibold">Update your helper to view the browser</h2><p className="mt-2 text-sm leading-6 text-slate-700">The live browser connection needs Vitriol Helper {REMOTE_HELPER_MIN_VERSION} or later.</p><a href="/helper" className="mt-4 inline-flex min-h-11 items-center font-semibold text-cyan-800 underline">Open helper status</a></section>):null}
       <div hidden={surface!=='task'} className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-300">
         <div role="tablist" aria-label="Operations mode" className="flex gap-5" onKeyDown={event => {
@@ -805,17 +806,18 @@ function OperationsSession(props:{helperId:string}) {
               <span className="text-xs text-slate-500">Activity · {item.isBlocked ? item.blockedReason || 'Blocked' : item.status}</span>
             </label>
           ))}
-          <div className="flex flex-wrap gap-2">
+          {!context?.vmOnly && <div className="flex flex-wrap gap-2">
             <Action disabled={!browserReady || !selectedTitles.length || busy || Boolean(active)} onClick={() => run('cert-batch', { capabilityId: 'cert-batch', titles: selectedTitles }, false)}>Complete selected</Action>
             <Action disabled={!browserReady || busy || Boolean(active)} onClick={() => run('cert-dry-run', { capabilityId: 'cert-dry-run' }, true)}>Dry-run</Action>
             <Action disabled={!browserReady || !protocolReady || !selected || !activityItems.some((item) => selectedTitles.includes(item.title) && !item.isBlocked) || busy || Boolean(active)} onClick={() => targetInput && run('class-batch', { capabilityId: 'class-batch', target: targetInput, titles: selectedTitles.filter((title) => activityItems.some((item) => item.title === title && !item.isBlocked)) }, false)}>Complete class activities</Action>
-          </div>
+          </div>}
         </div>
       </Panel>
 
       <Panel title="Auto-detect" meta={<button className="text-xs font-semibold text-cyan-800" disabled={!helperReady || !protocolReady || busy || Boolean(active)} onClick={() => run('detect', { capabilityId: 'detect', ...(targetInput ? { target: targetInput } : {}) }, true)}>Detect</button>}>
         <DetectionPanel
           detection={session?.detection}
+          vmOnly={context?.vmOnly}
           targetInput={targetInput}
           learnerEnabled={context?.learnerEnabled === true}
           disabled={!helperReady || !protocolReady || busy || Boolean(active)}
@@ -853,6 +855,7 @@ function downloadNote(version: string | null, installerAvailable: boolean, jobAc
 
 function DetectionPanel(props: {
   detection?: DetectionSnapshot | null;
+  vmOnly?: boolean;
   targetInput?: Record<string, unknown>;
   learnerEnabled: boolean;
   disabled: boolean;
@@ -869,22 +872,23 @@ function DetectionPanel(props: {
     'csod-learning': 'learn-capture',
   };
   const recommended = manualOnly ? 'learn-capture' : actionFor[detected || ''];
+  const available = recommended && (!props.vmOnly || recommended === 'learn-capture');
   return (
     <div className="space-y-3 p-4 text-sm text-slate-700">
       <p>{props.detection?.detail || detected || 'No detection snapshot yet.'}</p>
       {manualOnly ? <p className="text-amber-800">This is a timed server assessment. Capture it for review; do not submit an attempt automatically.</p> : null}
       {(props.detection?.evidence ?? []).slice(0, 6).map((item) => <p key={item} className="text-slate-500">{item}</p>)}
-      {props.detection?.action?.label ? <p className="font-medium text-slate-950">Recommended: {props.detection.action.label}</p> : null}
-      {recommended && props.targetInput ? (
+      {available && props.detection?.action?.label ? <p className="font-medium text-slate-950">Recommended: {props.detection.action.label}</p> : null}
+      {available && recommended && props.targetInput ? (
         <Action disabled={props.disabled} onClick={() => props.onRun(recommended, { capabilityId: recommended, target: props.targetInput }, recommended === 'learn-capture')}>
           {manualOnly ? 'Capture assessment' : props.detection?.action?.label || 'Run detected action'}
         </Action>
       ) : null}
       <Action
         disabled={props.disabled || !props.learnerEnabled || !learnOffered || !props.targetInput}
-        onClick={() => props.targetInput && props.onRun('quiz-learn', { capabilityId: 'quiz-learn', target: props.targetInput }, false)}
+        onClick={() => props.targetInput && props.onRun('quiz-learn', { capabilityId: 'quiz-learn', mode: 'read', target: props.targetInput }, false)}
       >
-        Learn quiz
+        Read course material
       </Action>
       {!props.learnerEnabled ? <p><a href="/settings" className="font-semibold text-cyan-800 underline">Connect your AI provider in Settings</a> to enable guided learning.</p> : null}
       {manualOnly ? <p>Learn quiz does not run on a server-scored assessment.</p> : null}
@@ -918,7 +922,7 @@ function errorMessage(cause: unknown, fallback: string): string {
 const connectionCopy = {
   loading: { title: 'Checking connection…', detail: 'Checking the paired helper and its latest browser snapshot. Browser controls will be available once the connection is confirmed.' },
   unavailable: { title: 'Connection status unavailable', detail: 'The latest status could not be loaded. Retry the connection check before sending browser operations.' },
-  'helper-offline': { title: 'Helper offline', detail: 'Start Vitriol Helper on your Windows PC and keep it running. Open helper setup if you need to install or pair it.' },
+  'helper-offline': { title: 'Helper offline', detail: 'Open the Helper page to check its connection.' },
   'browser-unknown': { title: 'Helper online · browser not checked', detail: 'Start the browser to connect it, then refresh the tabs. If the browser is already running, refresh the tabs now.' },
   'browser-offline': { title: 'Helper online · browser disconnected', detail: 'The latest snapshot reports no browser connection. Start the browser, then refresh the tabs once the job finishes.' },
   connected: { title: 'Browser connected', detail: 'The helper and browser are connected. Choose a tab or open a website to continue.' },

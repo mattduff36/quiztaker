@@ -87,7 +87,7 @@ export async function searchCourseMaterial(userId: string | undefined, query: st
   if (!query.trim() || query.length > 240 || /https?:|token|password|bearer|sk-/i.test(query)) throw new Error('Use bounded topic terms without URLs or credentials');
   const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])].slice(0, 16);
   if (!terms.length) throw new Error('Use specific topic terms');
-  const rows = await sql<{ materials: unknown }>('select materials from learner_sessions where user_id = $1 order by updated_at desc limit 12', [userId]);
+  const rows = await sql<{ materials: unknown }>('select materials from learner_sessions where user_id = $1 order by updated_at desc limit 64', [userId]);
   const matches = rows.flatMap(r => Array.isArray(r.materials) ? r.materials.slice(0,64) : []).flatMap((m: unknown) => {
     if (!m || typeof m !== 'object') return []; const item = m as Record<string, unknown>;
     if (typeof item.text !== 'string') return []; const text = item.text.slice(0,8000); const lower = text.toLowerCase();

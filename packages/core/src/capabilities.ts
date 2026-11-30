@@ -93,12 +93,13 @@ export function getCapability(id: string): Capability | null {
 
 const linuxPilotCapabilities = new Set([
   'start-browser', 'close-browser', 'open-url', 'list-tabs', 'cdp-check',
-  'detect', 'tab-inspect', 'learn-capture', 'quiz-learn',
+  'detect', 'tab-inspect', 'learn-capture', 'quiz-learn', 'quick-scrape', 'cert-status', 'fit-tab',
 ]);
 
 export function linuxPilotAllowsCapability(id: string, input?: Record<string, unknown>): boolean {
   return linuxPilotCapabilities.has(id)
-    && (id !== 'quiz-learn' || (input?.mode === 'read' && input.intent == null));
+    && (id !== 'quiz-learn' || (input?.mode === 'read' && (input.intent == null || input.intent === 'coordinate'))
+      || (input?.mode === 'quiz' && input.assessmentApproved === true));
 }
 
 export function getCapabilityForRun(script: string, args: string[] = []): Capability | null {

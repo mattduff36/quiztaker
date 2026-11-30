@@ -238,10 +238,11 @@ export function GuidedRunner(props: {
     return { context, tab, target: { browserSessionId: context.session.id, revision: context.session.revision, targetId, fingerprint: tab.fingerprint } };
   }
 
-  async function queue(capabilityId: string, target?: Record<string, unknown>, guidance?: string, intent?: GuidedLearningMode) {
+  async function queue(capabilityId: string, target?: Record<string, unknown>, guidance?: string, intent?: GuidedLearningMode, assessmentApproved = false) {
     checkStopped();
     const learnerInput = {
-      mode: intent === 'read' ? 'read' : 'quiz',
+      mode: assessmentApproved ? 'quiz' : 'read',
+      ...(assessmentApproved ? { assessmentApproved: true } : {}),
       ...(intent === 'read-and-assess' || intent === 'coordinate' ? { intent } : {}),
       objective,
       ...(freshConversation.current ? {newConversation:true} : currentMemory?.id ? { conversationId: currentMemory.id } : {}),
@@ -309,6 +310,9 @@ export function GuidedRunner(props: {
   async function start(quickReply?: string) {
     const intent = resolvedIntent;
     if (locked.current || !(pauseTab || selected) || !props.ready || props.active || props.paused || props.suspended || (mode !== 'quick' && (!objective.trim() || !intent))) return;
+    const requested = intent === 'coordinate' ? independentIntent(objective) : intent;
+    const assessmentApproved = mode !== 'quick' && (requested === 'quiz' || requested === 'read-and-assess');
+    if (assessmentApproved && !window.confirm(`Allow Vitriol to start, answer and submit the assessment for ${(pauseTab || selected)?.title || 'this course'}?`)) return;
     locked.current = true; stopped.current = false; cancellationRequested.current = false;
     props.onTaskStart?.();
     finalized.current = false;
@@ -342,9 +346,9 @@ export function GuidedRunner(props: {
         setStage('Starting Quick scrape');
         setMessage('Wait for Recording before clicking through the course.');
         const recording = await waitForJob(await queue('quick-scrape', before.target), true);
-        if (recording.job.status !== 'completed') throw new Error('Recording stopped before it could finish. Previously captured files remain on this PC.');
+        if (recording.job.status !== 'completed') throw new Error('Recording stopped before it could finish. Previously captured files remain on the helper.');
         setStage('Recording saved');
-        setMessage('Your replay and transcript are saved on this PC. Captured text is available for later questions.');
+        setMessage('Your replay and transcript are saved on the helper. Captured text is available for later questions.');
         return;
       }
       const detectionRun = await waitForJob(await queue('detect', before.target));
@@ -353,7 +357,7 @@ export function GuidedRunner(props: {
       const fresh = await freshContext(targetId);
       if (!detection || !sameDetectedTarget(detection, fresh.tab) || before.tab.fingerprint !== fresh.tab.fingerprint) throw new Error('The selected page changed during inspection. Inspect it again before continuing.');
       if (!intent) return;
-      const decision = decideGuidedFlow(detection, intent);
+      const decision = decideGuidedFlow(detection, assessmentApproved ? intent : 'read');
       if (decision.kind === 'question') { setStage('Your input is needed'); setMessage(detection.detail || 'I need your help before continuing.'); setQuestion({ question: decision.question, next: decision.next, targetId, cdpTargetId: fresh.tab.cdpTargetId, sessionId: fresh.context.session!.id, url: fresh.tab.url }); return; }
       setMessage(decision.message);
       const capability = decision.kind === 'run' ? decision.capability : 'quiz-learn';
@@ -369,7 +373,7 @@ export function GuidedRunner(props: {
       } else { setStage('Running the recognised format'); }
       const launch = await freshContext(targetId);
       if (launch.tab.fingerprint !== fresh.tab.fingerprint) throw new Error('The page changed before the run started. Inspect it again.');
-      const result = await waitForJob(await queue(capability, launch.target, guidance, intent));
+      const result = await waitForJob(await queue(capability, launch.target, guidance, intent, assessmentApproved));
       const asked = result.job.status === 'awaiting-input' ? learnerQuestion(result.output) : null;
       if (asked) {
         setAnswer(''); setCustomReply(false);
@@ -502,7 +506,7 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
       <div className="flex flex-wrap items-center justify-between gap-4">
         {!question ? <div role="status" aria-live="polite" className="min-w-[140px] flex-1">
           <p className={recordingReady ? 'font-semibold text-red-800' : 'font-semibold text-slate-950'}>{finishPending ? 'Saving recording' : recordingReady ? 'Recording' : recordingId ? 'Starting recorder' : props.paused ? 'Waiting for your session to resume' : savedRecording?.folder ? 'Recording saved' : quizResult?.heading || (recordedStop ? (/interrupted/i.test(recordedStop) ? 'Run interrupted' : 'The run needs attention') : props.refreshing ? 'Updating your course tabs' : taskInProgress ? 'Current activity' : stage)}</p>
-          <p className="mt-1 text-sm leading-6 text-slate-600">{finishPending ? 'Keep the course window open while the recording saves.' : recordingReady ? 'You can click through the course now.' : recordingId ? 'Wait for the button to turn red before clicking through.' : props.paused ? 'Use Resume session above.' : savedRecording?.folder ? `${savedRecording.pages} page observations · ${savedRecording.frames} frames saved on this PC.` : quizResult?.detail || recordedStop || currentProgress || (!selected ? 'Choose a course tab to start.' : message)}</p>
+          <p className="mt-1 text-sm leading-6 text-slate-600">{finishPending ? 'Keep the course window open while the recording saves.' : recordingReady ? 'You can click through the course now.' : recordingId ? 'Wait for the button to turn red before clicking through.' : props.paused ? 'Use Resume session above.' : savedRecording?.folder ? `${savedRecording.pages} page observations · ${savedRecording.frames} frames saved on the helper.` : quizResult?.detail || recordedStop || currentProgress || (!selected ? 'Choose a course tab to start.' : message)}</p>
     </div> : null}
         <div className="flex flex-wrap items-center gap-3">
 
@@ -523,7 +527,7 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
       {connected ? <p className={`${taskInProgress?'hidden sm:flex':'flex'} items-center gap-2 text-sm font-medium text-emerald-800`}><span className="size-2 rounded-full bg-emerald-600" aria-hidden="true"/>Course browser connected</p> : null}
       {props.onPause&&!props.paused&&!props.suspended&&!busy ? <button type="button" onClick={props.onPause} className="inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-cyan-700"><Pause className="size-4"/>Pause session</button>:null}
     </header>
-    {!connected && props.connection!=='connected' && !props.paused ? <div className="space-y-3" role="status"><h3 className="font-semibold text-slate-950">{props.connection==='helper-offline'?'Connect your Windows helper first':props.snapshotStale?'Let’s check your browser again':'Start your course browser'}</h3><p className="max-w-2xl text-sm leading-6 text-slate-600">{props.connection==='helper-offline'?'Open Vitriol Helper on this PC. Once it is online, the course controls will become available.':'Use the browser window opened by Vitriol for your course. Sign in there if asked, then come back and choose the course tab below.'}</p>{props.connection==='helper-offline'?<a href="/helper" className="inline-flex min-h-11 items-center rounded-md bg-slate-950 px-4 text-sm font-semibold text-white">Open helper setup</a>:<button type="button" disabled={busy||props.active||props.paused||props.suspended} onClick={props.snapshotStale?props.onRefreshTabs:props.onConnect} className="min-h-11 rounded-md bg-slate-950 px-4 text-sm font-semibold text-white disabled:opacity-40">{props.snapshotStale?'Check browser now':'Connect browser'}</button>}</div>:null}
+    {!connected && props.connection!=='connected' && !props.paused ? <div className="space-y-3" role="status"><h3 className="font-semibold text-slate-950">{props.connection==='helper-offline'?'The helper is offline':props.snapshotStale?'Let’s check your browser again':'Start your course browser'}</h3><p className="max-w-2xl text-sm leading-6 text-slate-600">{props.connection==='helper-offline'?'Course controls will become available when the helper reconnects.':'Use the browser window opened by Vitriol for your course. Sign in there if asked, then come back and choose the course tab below.'}</p>{props.connection==='helper-offline'?<a href="/helper" className="inline-flex min-h-11 items-center rounded-md bg-slate-950 px-4 text-sm font-semibold text-white">Check helper status</a>:<button type="button" disabled={busy||props.active||props.paused||props.suspended} onClick={props.snapshotStale?props.onRefreshTabs:props.onConnect} className="min-h-11 rounded-md bg-slate-950 px-4 text-sm font-semibold text-white disabled:opacity-40">{props.snapshotStale?'Check browser now':'Connect browser'}</button>}</div>:null}
     {focused ? activityPanel : null}
     <CourseSetup focused={focused}>
     {props.courseLauncher}
@@ -536,10 +540,10 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
       {props.refreshError?<p role="alert" className="text-sm text-rose-800">{props.refreshError}</p>:null}
     </div>
     <div hidden={!selected || courseTabs.length===0} className="min-w-0 space-y-3"><fieldset aria-label="Course activity" disabled={draftDisabled} className="flex min-w-0 flex-wrap gap-2"><legend className="mb-2 text-sm font-semibold text-slate-800">What should Vitriol do?</legend>
-      {([['independent','Work independently'],['coordinate','Co-ordinate with ChatGPT'],['quick','Scrape info with the user']] as const).map(([value,label])=><button key={value} type="button" data-mode={value} aria-pressed={mode===value} onClick={()=>{if(mode===value)return;setMode(value);props.shared?.edit({mode:value,chosenIntent:null});setChosenIntent(null);clearPageQuestion();}} className={`min-h-11 min-w-0 flex-1 basis-40 break-words rounded-md border px-4 py-3 text-left text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 disabled:cursor-not-allowed disabled:opacity-40 ${mode===value?'border-cyan-800 bg-cyan-800 text-white':'border-slate-300 bg-white text-slate-800 hover:border-cyan-700'}`}>{label}</button>)}
+      {([['independent','Work independently'],['coordinate','Co-ordinate with Codex'],['quick','Scrape info with the user']] as const).map(([value,label])=><button key={value} type="button" data-mode={value} aria-pressed={mode===value} onClick={()=>{if(mode===value)return;setMode(value);props.shared?.edit({mode:value,chosenIntent:null});setChosenIntent(null);clearPageQuestion();}} className={`min-h-11 min-w-0 flex-1 basis-40 break-words rounded-md border px-4 py-3 text-left text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 disabled:cursor-not-allowed disabled:opacity-40 ${mode===value?'border-cyan-800 bg-cyan-800 text-white':'border-slate-300 bg-white text-slate-800 hover:border-cyan-700'}`}>{label}</button>)}
     </fieldset>
-      {mode === 'coordinate' ? <p className="text-sm text-slate-600">Reads material and can submit assessment answers. Requires an active Codex chat connection to your Windows helper. If the chat is unavailable, Vitriol pauses and asks you; it does not silently switch to independent work.</p> : null}
-      {mode === 'quick' && !recordingId ? <p className="text-sm text-slate-600">Record the course while you click through it. Vitriol saves a replay and transcript on this PC.</p> : null}
+      {mode === 'coordinate' ? <p className="text-sm text-slate-600"><a href="/helper" className="font-semibold text-cyan-800 underline">Connect an active Codex chat</a>. Assessments require your approval when the task starts.</p> : null}
+      {mode === 'quick' && !recordingId ? <p className="text-sm text-slate-600">Record the course while you click through it. Vitriol saves a replay and transcript on the helper.</p> : null}
     </div>
     <div hidden={!selected || courseTabs.length===0} className="min-w-0 space-y-3 lg:col-span-2"><label hidden={mode === 'quick'} className={mode === 'quick' ? 'hidden' : 'grid gap-2 text-sm font-semibold text-slate-800'}>What would you like to achieve?<GoalInput value={objective} onChange={(event) => { setObjectiveEdited(true); setChosenIntent(null); if (question) clearPageQuestion(); setObjective(event.target.value.slice(0, OBJECTIVE_LIMIT)); props.shared?.edit({objective:event.target.value.slice(0,OBJECTIVE_LIMIT),objectiveEdited:true,chosenIntent:null}); }} disabled={draftDisabled} maxLength={OBJECTIVE_LIMIT} placeholder="For example, read the lessons, then take the quiz." className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base font-normal leading-6 focus-visible:outline-2 focus-visible:outline-cyan-700" /><span className="text-xs font-normal text-slate-600">Collected material stays available across pages.</span></label>{objective.length>=700 ? <p role="status" className="text-xs leading-5 text-amber-900">Keep one clear goal. Long or conflicting directions can be harder to follow; use a hint later to change direction.</p> : null}
       {mode === 'independent' && !question && !busy && objective.trim() ? (resolvedIntent && resolvedIntent !== 'coordinate'

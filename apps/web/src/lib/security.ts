@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { deriveHelperSecret } from '@quiztaker/core';
 import { queryOne } from '@/lib/db';
 import { getServerEnv } from '@/lib/env';
+import { isOperationalHelper } from '@/lib/helper-policy';
 
 export function hasValidRequestOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
@@ -18,7 +19,7 @@ export async function authenticateHelper(request: Request) {
   const helperId = request.headers.get('x-helper-id');
   const authorization = request.headers.get('authorization');
   const supplied = authorization?.startsWith('Bearer ') ? authorization.slice(7) : '';
-  if (!helperId || !supplied) return null;
+  if (!helperId || !supplied || !isOperationalHelper(helperId)) return null;
 
   const expected = deriveHelperSecret(getServerEnv().HELPER_MASTER_KEY, helperId);
   const left = Buffer.from(supplied);
