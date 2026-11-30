@@ -73,12 +73,25 @@ export class RemoteBrowser {
       || !sameRemoteGeometry(frame.geometry,input.geometry))throw new Error('Browser image is stale. Wait for a fresh image.');
     const browser=await this.connection();
     const page=await this.tabs.selectBrowserPage(browser.contexts().flatMap(context=>context.pages()),0,input.tabId);
-    const compareScroll=input.type!=='scroll'&&input.type!=='scroll-to'&&input.type!=='resize';
+    if(input.type==='resize'){
+      if(!authorized())throw new Error('Manual control expired');
+      if(this.manualViewport?.page!==page){
+        await this.resetViewport().catch(()=>{});
+        this.manualViewport={page,session:await page.context().newCDPSession(page)};
+      }
+      if(!authorized())throw new Error('Manual control expired');
+      await this.manualViewport.session.send('Emulation.setDeviceMetricsOverride',{
+        width:input.width,height:input.height,deviceScaleFactor:1,mobile:false,
+      });
+      this.frames.clear();
+      return;
+    }
+    const compareScroll=input.type!=='scroll'&&input.type!=='scroll-to';
     if(!sameRemoteGeometry(input.geometry,await this.geometry(page),compareScroll))throw new Error('Browser geometry changed. Wait for a fresh image.');
     if(!authorized())throw new Error('Manual control expired');
     if(!viewOnly)await this.protect(page);
     if(!authorized())throw new Error('Manual control expired');
-    if(input.type==='scroll'||input.type==='drag'||input.type==='tap'||input.type==='resize') {
+    if(input.type==='scroll'||input.type==='drag'||input.type==='tap') {
       await page.bringToFront();
       if(!authorized())throw new Error('Manual control expired');
       if(!sameRemoteGeometry(input.geometry,await this.geometry(page),compareScroll)) {
@@ -137,17 +150,6 @@ export class RemoteBrowser {
       case 'scroll-to':
         await page.evaluate(y=>window.scrollTo({top:y,behavior:'instant'}),input.y);
         break;
-      case 'resize':{
-        if(this.manualViewport?.page!==page){
-          await this.resetViewport();
-          this.manualViewport={page,session:await page.context().newCDPSession(page)};
-        }
-        if(!authorized())throw new Error('Manual control expired');
-        await this.manualViewport.session.send('Emulation.setDeviceMetricsOverride',{
-          width:input.width,height:input.height,deviceScaleFactor:1,mobile:false,
-        });
-        break;
-      }
       case 'type':await page.keyboard.insertText(input.text);break;
       case 'key':await page.keyboard.press(input.key);break;
       case 'select-tab':{

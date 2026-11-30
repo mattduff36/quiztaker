@@ -15,6 +15,7 @@ export class RemoteBroker {
   private inputActive=false;
   private generation=0;
   private announced=false;
+  private controllerSession:string|undefined;
   private updates:Update[]=[];
   constructor(private readonly helperId:string,private readonly exchange:(input:RemoteExchangeInput)=>Promise<RemoteExchange>,
     private readonly idle:()=>boolean,private readonly notice:(message:string)=>void,
@@ -32,7 +33,11 @@ export class RemoteBroker {
       this.reservationUntil=result.manualReserved&&Number.isFinite(result.leaseUntil)
         ? Math.min(Number(result.leaseUntil),this.now()+15_000):0;
       const manual=result.sessions.some(session=>session.manual);
-      if(!manual)await this.browser.resetViewport().catch(()=>{});
+      const controllerSession=result.sessions.find(session=>session.reserved)?.sessionId;
+      if(this.controllerSession!==controllerSession){
+        this.controllerSession=controllerSession;
+        await this.browser.resetViewport().catch(()=>{});
+      }
       if(manual!==this.announced){this.announced=manual;this.notice(manual?'Manual browser control · Operations viewer':'Manual browser control released');}
       const live=new Set(result.sessions.map(session=>session.sessionId));
       for(const id of this.endpoints.keys())if(!live.has(id))this.endpoints.delete(id);
@@ -46,8 +51,10 @@ export class RemoteBroker {
           this.endpoints.set(session.sessionId,endpoint);
         }
         if(session.command) {
+          let fitting=false;
           try {
             const command=await openRemote<RemoteInput>(endpoint.key,endpoint.context,'input',session.command,endpoint.inputSeq);
+            fitting=command.type==='resize';
             endpoint.inputSeq=session.command.seq;
             const viewOnly=session.command.viewOnly===true;
             if(viewOnly&&manual&&!session.manual)throw new Error('Another viewer has manual control');
@@ -55,8 +62,8 @@ export class RemoteBroker {
             this.inputActive=true;
             try {await this.browser.input(command,()=>!this.stopped&&Date.now()<deadline&&(viewOnly||(session.manual&&this.reserved&&this.idle())),viewOnly);}
             finally {this.inputActive=false;}
-            endpoint.status='Input applied';
-          }catch {endpoint.status='Action not confirmed. Inspect the latest page before trying again.';}
+            endpoint.status=fitting?'Viewport fitted':'Input applied';
+          }catch {endpoint.status=fitting?'Viewport resize was not confirmed.':'Action not confirmed. Inspect the latest page before trying again.';}
           endpoint.ack=Math.max(endpoint.ack,session.command.seq);
         }
         const update:Update={sessionId:session.sessionId,publicKey:endpoint.publicKey,ack:endpoint.ack,status:endpoint.status};

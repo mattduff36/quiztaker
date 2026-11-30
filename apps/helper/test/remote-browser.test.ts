@@ -102,9 +102,9 @@ test('manual viewer matches a portrait viewport and restores the native VM viewp
     const adapter=new RemoteBrowser('http://127.0.0.1:1',browser);
     const initial=await adapter.frame(true);
     const otherBefore=await other.evaluate(()=>[innerWidth,innerHeight]);
-    await adapter.input({type:'resize',width:1050,height:1480,frameId:initial.frameId,tabId:initial.tabId,geometry:initial.geometry},()=>true);
+    await adapter.input({type:'resize',width:1348,height:1895,frameId:initial.frameId,tabId:initial.tabId,geometry:initial.geometry},()=>true);
     const portrait=await adapter.frame(true);
-    assert.deepEqual([portrait.geometry.width,portrait.geometry.height],[1050,1480]);
+    assert.deepEqual([portrait.geometry.width,portrait.geometry.height],[1348,1895]);
     assert.deepEqual(await other.evaluate(()=>[innerWidth,innerHeight]),otherBefore);
     await adapter.resetViewport();
     const restored=await adapter.frame(false);

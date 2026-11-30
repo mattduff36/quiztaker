@@ -15,7 +15,7 @@ export type RemoteContext = { helperId: string; sessionId: string; clientId: str
 export type SealedRemote = { seq: number; expiresAt: number; iv: string; ciphertext: string };
 export type RemoteGeometry = { width: number; height: number; dpr: number; scrollX: number; scrollY: number; url: string };
 export type RemotePoint = {x:number;y:number};
-export const REMOTE_VIEWPORT_LIMITS = {minWidth:360,minHeight:240,maxWidth:1920,maxHeight:1600};
+export const REMOTE_VIEWPORT_LIMITS = {minWidth:360,minHeight:240,maxWidth:2560,maxHeight:2160};
 export type RemoteFrame = {
   frameId: string; tabId: string; geometry: RemoteGeometry; jpeg: string;
   tabs: Array<{ id: string; title: string; url: string }>;

@@ -18,7 +18,7 @@ function browserPoint(frame:RemoteFrame,image:HTMLImageElement,x:number,y:number
   };
 }
 
-export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:string;onManual?:()=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canPopOut?:boolean;responsive?:boolean}) {
+export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:string;onManual?:()=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canPopOut?:boolean;responsive?:boolean;fitLargeViewport?:boolean}) {
   const [frame,setFrame]=useState<RemoteFrame|null>(null);
   const [relay,setRelay]=useState<Relay>({});
   const [error,setError]=useState('');
@@ -36,7 +36,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   const imageRef=useRef<HTMLImageElement>(null);
   const canvasRef=useRef<HTMLDivElement>(null);
   const [viewerSize,setViewerSize]=useState<{width:number;height:number}|null>(null);
-  const resizeAttempt=useRef('');
+  const resizeAttempt=useRef({key:'',count:0});
   const pointerStart=useRef<{pointer:number;x:number;y:number;frame:RemoteFrame}|null>(null);
   const keyboardRef=useRef<HTMLTextAreaElement>(null);
   const controlRef=useRef<HTMLButtonElement>(null);
@@ -74,7 +74,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     let current:Endpoint|undefined;
     const openedAt=Date.now();
     inputLock.current=false;setPending(false);setUncertain(false);selectedTab.current=null;
-    queue.current=[];minimumFrame.current=0;resizeAttempt.current='';pointerStart.current=null;serverClock.current=null;setAddress(null);setScrollDraft(null);
+    queue.current=[];minimumFrame.current=0;resizeAttempt.current={key:'',count:0};pointerStart.current=null;serverClock.current=null;setAddress(null);setScrollDraft(null);
     async function poll() {
       if(disposed||!current)return;
       try{
@@ -144,7 +144,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   async function control(action:'control'|'release') {
     const current=endpoint.current;
     if(!current||inputLock.current)return false;
-    inputLock.current=true;setPending(true);queue.current=[];resizeAttempt.current='';pointerStart.current=null;
+    inputLock.current=true;setPending(true);queue.current=[];resizeAttempt.current={key:'',count:0};pointerStart.current=null;
     setActionError('');
     try{
       await request(current.context,action);
@@ -232,20 +232,21 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
       clearTimeout(timer);
       const {width,height}=entry.contentRect;
       timer=setTimeout(()=>setViewerSize({
-        width:Math.max(REMOTE_VIEWPORT_LIMITS.minWidth,Math.min(REMOTE_VIEWPORT_LIMITS.maxWidth,Math.floor(width))),
-        height:Math.max(REMOTE_VIEWPORT_LIMITS.minHeight,Math.min(REMOTE_VIEWPORT_LIMITS.maxHeight,Math.floor(height))),
+        width:Math.max(REMOTE_VIEWPORT_LIMITS.minWidth,Math.min(props.fitLargeViewport?REMOTE_VIEWPORT_LIMITS.maxWidth:1920,Math.floor(width))),
+        height:Math.max(REMOTE_VIEWPORT_LIMITS.minHeight,Math.min(props.fitLargeViewport?REMOTE_VIEWPORT_LIMITS.maxHeight:1600,Math.floor(height))),
       }),180);
     });
     observer.observe(canvas);
     return()=>{observer.disconnect();clearTimeout(timer);};
-  },[props.responsive]);
+  },[props.responsive,props.fitLargeViewport]);
   const resizeViewer=useEffectEvent(()=>{
     if(!props.responsive||!canInput||!frame||!viewerSize||queue.current.length||pointerStart.current)return;
     const {width,height}=viewerSize;
     if(frame.geometry.width===width&&frame.geometry.height===height)return;
     const sizeKey=`${frame.tabId}:${width}:${height}`;
-    if(resizeAttempt.current===sizeKey)return;
-    resizeAttempt.current=sizeKey;
+    if(resizeAttempt.current.key!==sizeKey)resizeAttempt.current={key:sizeKey,count:0};
+    if(resizeAttempt.current.count>=3)return;
+    resizeAttempt.current.count++;
     void input({type:'resize',width,height});
   });
   useEffect(()=>{resizeViewer();},[canInput,frame?.tabId,frame?.geometry.width,frame?.geometry.height,viewerSize]);
@@ -284,7 +285,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-slate-700">
         {frame&&<label className="flex max-w-full items-center gap-2 font-semibold">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-8 min-w-0 max-w-[min(440px,65vw)] truncate rounded border border-slate-300 bg-white px-2 font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>}
-        <p role="status">{error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.manual?'Click the page to type. F2 returns to the toolbar.':relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
+        <p role="status">{error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.status?.includes('not confirmed')?relay.status:relay.manual?'Click the page to type. F2 returns to the toolbar.':relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
       </div>
     </header>
     <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden bg-slate-950 focus-within:ring-2 focus-within:ring-inset focus-within:ring-cyan-400" style={{containerType:'size'}}>

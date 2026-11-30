@@ -392,8 +392,8 @@ Forward, Stop, Refresh and an address field. After taking control, click the
 course image to route keyboard input to the VM. Mouse-wheel scrolling follows
 the pointer. Press F2 to move keyboard focus back to the toolbar.
 The full-size viewer requires helper 1.0.55 or later.
-With helper 1.0.56 or later, taking control in the full-size viewer matches
-the selected VM tab to the viewer area within 360–1920 by 240–1600 CSS
+With helper 1.0.57 or later, taking control in the full-size viewer matches
+the selected VM tab to the viewer area within 360–2560 by 240–2160 CSS
 pixels. Release control to restore the VM's regular viewport. The viewer
 supports dragging the VM scrollbar as well as scrolling with the mouse wheel.
 Use **VM helper → Create connection** to copy a short-lived prompt into an
