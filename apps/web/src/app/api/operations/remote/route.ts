@@ -15,6 +15,9 @@ export async function POST(request:Request) {
   if(Number(request.headers.get('content-length'))>50_000)return Response.json({error:'Input too large'},{status:413});
   const parsed=schema.safeParse(await boundedJson(request,50_000).catch(()=>null));
   if(!parsed.success)return Response.json({error:'Invalid remote request'},{status:400});
-  try{return Response.json(await remoteViewer(user.id,parsed.data),{headers:{'Cache-Control':'no-store'}});}
+  try{
+    const result=await remoteViewer(user.id,parsed.data);
+    return Response.json({...result,serverNow:Date.now()},{headers:{'Cache-Control':'no-store'}});
+  }
   catch(error){return Response.json({error:error instanceof Error?error.message:'Browser relay unavailable'},{status:409});}
 }

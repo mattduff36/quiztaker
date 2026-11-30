@@ -4,7 +4,7 @@ import { RefreshCw,Hand,Eye,ArrowDown,ArrowUp,ArrowLeft,ArrowRight,Send,Minimize
 import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,safeRemoteUrl,sameRemoteGeometry,REMOTE_KEYS,REMOTE_VIEWPORT_LIMITS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
 import { readJsonResponse } from '@/lib/operations-readiness';
 import { BrowserPictureInPicture } from './browser-picture-in-picture';
-type Relay={helperKey?:string|null;frame?:SealedRemote|null;manual?:boolean;reserved?:boolean;controlBlocked?:boolean;status?:string;acknowledgedSeq?:number};
+type Relay={helperKey?:string|null;frame?:SealedRemote|null;manual?:boolean;reserved?:boolean;controlBlocked?:boolean;status?:string;acknowledgedSeq?:number;serverNow?:number};
 type Endpoint={context:RemoteContext;privateKey:CryptoKey;key?:CryptoKey;frameSeq:number;inputSeq:number};
 type BufferedInput = Extract<RemoteAction,{type:'key'|'type'|'scroll'|'scroll-to'}>;
 type QueuedInput = {tabId:string;url:string;width:number;height:number;action:BufferedInput};
@@ -44,15 +44,24 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   const sentAt=useRef(0);
   const [uncertain,setUncertain]=useState(false);
   const endpoint=useRef<Endpoint|null>(null);
+  const serverClock=useRef<{epoch:number;receivedAt:number}|null>(null);
   const inputLock=useRef(false);
   const selectedTab=useRef<string|null>(null);
   const mounted=useRef(true);
   const onTab=useRef(props.onTab);onTab.current=props.onTab;
   const onManual=useRef(props.onManual);onManual.current=props.onManual;
+  function relayNow() {
+    const sample=serverClock.current;
+    return sample ? Math.floor(sample.epoch+performance.now()-sample.receivedAt) : Date.now();
+  }
   async function request(context:RemoteContext,action:string,extra:Record<string,unknown>={},keepalive=false) {
     const response=await fetch('/api/operations/remote',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',keepalive,
       ...(!keepalive?{signal:AbortSignal.timeout(10_000)}:{}),body:JSON.stringify({...context,action,...extra})});
-    return readJsonResponse<Relay>(response,'Private browser connection unavailable. Reconnect to retry.');
+    const value=await readJsonResponse<Relay>(response,'Private browser connection unavailable. Reconnect to retry.');
+    if(endpoint.current?.context===context && typeof value.serverNow==='number' && Number.isSafeInteger(value.serverNow)) {
+      serverClock.current={epoch:value.serverNow,receivedAt:performance.now()};
+    }
+    return value;
   }
   useEffect(()=>{
     const changed=()=>setVisible(document.visibilityState==='visible');
@@ -65,7 +74,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     let current:Endpoint|undefined;
     const openedAt=Date.now();
     inputLock.current=false;setPending(false);setUncertain(false);selectedTab.current=null;
-    queue.current=[];minimumFrame.current=0;resizeAttempt.current='';pointerStart.current=null;setAddress(null);setScrollDraft(null);
+    queue.current=[];minimumFrame.current=0;resizeAttempt.current='';pointerStart.current=null;serverClock.current=null;setAddress(null);setScrollDraft(null);
     async function poll() {
       if(disposed||!current)return;
       try{
@@ -74,7 +83,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
         if(!value.helperKey&&Date.now()-openedAt>12_000)throw new Error('No private-browser response from the helper. Connect the compatible helper release, then reconnect.');
         if(value.helperKey&&!current.key)current.key=await deriveRemoteKey(current.privateKey,value.helperKey);
         if(value.frame&&current.key&&value.frame.seq>current.frameSeq) {
-          const image=await openRemote<RemoteFrame>(current.key,current.context,'frame',value.frame,current.frameSeq);
+          const image=await openRemote<RemoteFrame>(current.key,current.context,'frame',value.frame,current.frameSeq,relayNow());
           if(disposed)return;
           if(!image.jpeg||image.jpeg.length>650_000||!Array.isArray(image.tabs)||image.tabs.length>100)throw new Error('Invalid browser image');
           current.frameSeq=value.frame.seq;setFrame(image);
@@ -113,7 +122,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
       if(current)void request(current.context,'close',{},true).catch(()=>{});
     };
   },[props.helperId,reconnect,visible]);
-  const fresh=Boolean(frame&&clock-frame.capturedAt<8000&&!error);
+  const fresh=Boolean(frame&&relayNow()-frame.capturedAt<8000&&!error);
   const waiting=commandSeq>Number(relay.acknowledgedSeq??0);
   useEffect(()=>{if(waiting&&sentAt.current&&clock-sentAt.current>12_000)setUncertain(true);},[waiting,clock]);
   const updatedFrame=commandSeq===0||Boolean(endpoint.current&&endpoint.current.frameSeq>minimumFrame.current);
@@ -154,7 +163,9 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     try{
       const seq=++current.inputSeq;
       minimumFrame.current=current.frameSeq;
-      const command=await sealRemote(current.key,current.context,'input',seq,{...action,frameId:frame.frameId,tabId:frame.tabId,geometry:frame.geometry});
+      // Estimate server time from the most recent reply and leave headroom
+      // for clock differences between relay instances without extending TTL.
+      const command=await sealRemote(current.key,current.context,'input',seq,{...action,frameId:frame.frameId,tabId:frame.tabId,geometry:frame.geometry},relayNow()-250);
       if(endpoint.current!==current)return;
       sentAt.current=Date.now();setCommandSeq(seq);
       await request(current.context,action.type==='select-tab'?'view-tab':'input',{command});
