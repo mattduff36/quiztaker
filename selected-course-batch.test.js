@@ -57,4 +57,13 @@ test('fast quiz navigation needs an exact previously checked radio and an interm
   assert.equal(fastQuizAdvance({...view,question:{...view.question,number:2}},answer),null);
   assert.equal(fastQuizAdvance({...view,buttons:[{id:'b2',name:'Submit',kind:'submission'}]},answer),null);
   assert.equal(fastQuizAdvance({...view,choices:[{...radio,checked:false}]},answer),null);
+  const choices = [
+    {id:'c1',name:'First',groupId:'group',answerKind:'checkbox',checked:true},
+    {id:'c2',name:'Second',groupId:'group',answerKind:'checkbox',checked:false},
+  ];
+  const verified = {questionId:view.question.id,groupId:'group',checkboxes:choices};
+  const moodle = {...view,choices,buttons:[{id:'b1',name:'Next page',kind:'quiz-navigation'}]};
+  assert.deepEqual(fastQuizAdvance(moodle,verified),{action:'click',targetId:'b1'});
+  assert.equal(fastQuizAdvance({...moodle,choices:[choices[0],{...choices[1],checked:true}]},verified),null);
+  assert.equal(fastQuizAdvance(moodle,{...verified,checkboxes:[choices[0]]}),null);
 });

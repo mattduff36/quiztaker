@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LoaderCircle, Play, Square, Pause } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { decideGuidedFlow, independentIntent, independentPlans, learnerQuestion, learnerStopMessage, observedQuizResult, sameDetectedTarget, supportsGuidedLearning, questionTargetTab, type GuidedDetection, type GuidedLearningMode, type IndependentIntent } from '@/lib/guided-flow';
 import { jobOutput } from '@/lib/job-output';
 import { learnerActivityUpdates } from '@/lib/learner-activity';
@@ -82,6 +83,7 @@ export function GuidedRunner(props: {
   const [customReply, setCustomReply] = useState(false);
   const [settingsNeeded, setSettingsNeeded] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
+  const [assessmentApproval, setAssessmentApproval] = useState<{ title: string; scope: string; reply?: string } | null>(null);
   const [localMode, setMode] = useState<CourseMode>('independent');
   const mode=props.shared?props.shared.draft.mode??'independent':localMode;
   const [localIntent, setChosenIntent] = useState<IndependentIntent | null>(null);
@@ -307,12 +309,17 @@ export function GuidedRunner(props: {
     throw new Error('This run is taking longer than expected. Check its status in Advanced tools before starting another.');
   }
 
-  async function start(quickReply?: string) {
+  async function start(quickReply?: string, approvedScope?: string) {
     const intent = resolvedIntent;
-    if (locked.current || !(pauseTab || selected) || !props.ready || props.active || props.paused || props.suspended || (mode !== 'quick' && (!objective.trim() || !intent))) return;
+    const tab = pauseTab || selected;
+    if (locked.current || !tab || !props.ready || props.active || props.paused || props.suspended || (mode !== 'quick' && (!objective.trim() || !intent))) return;
     const requested = intent === 'coordinate' ? independentIntent(objective) : intent;
     const assessmentApproved = mode !== 'quick' && (requested === 'quiz' || requested === 'read-and-assess');
-    if (assessmentApproved && !window.confirm(`Allow Vitriol to start, answer and submit the assessment for ${(pauseTab || selected)?.title || 'this course'}?`)) return;
+    const approvalScope = JSON.stringify([scopeRef.current, tab.targetId, tab.fingerprint, mode, intent, objective, quickReply ?? answer]);
+    if (assessmentApproved && approvedScope !== approvalScope) {
+      setAssessmentApproval({ title: tab.title || 'this course', scope: approvalScope, reply: quickReply });
+      return;
+    }
     locked.current = true; stopped.current = false; cancellationRequested.current = false;
     props.onTaskStart?.();
     finalized.current = false;
@@ -521,6 +528,25 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
     </div> : null
   );
   return <section className="overflow-hidden rounded-xl border border-slate-300 bg-white" aria-labelledby="guided-title">
+    <Dialog.Root open={assessmentApproval !== null} onOpenChange={open => { if (!open) setAssessmentApproval(null); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/50" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%_-_2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 space-y-4 rounded-xl border border-slate-300 bg-white p-6 shadow-xl">
+          <Dialog.Title className="text-lg font-semibold text-slate-950">Allow Vitriol to submit the assessment?</Dialog.Title>
+          <Dialog.Description className="text-sm leading-6 text-slate-700">
+            Vitriol can start, answer and submit the assessment for {assessmentApproval?.title}.
+          </Dialog.Description>
+          <div className="flex flex-wrap justify-end gap-3">
+            <Dialog.Close asChild><button type="button" className="min-h-11 rounded-md border border-slate-300 px-4 text-sm font-semibold">Cancel</button></Dialog.Close>
+            <button type="button" className="min-h-11 rounded-md bg-slate-950 px-4 text-sm font-semibold text-white" onClick={() => {
+              if (!assessmentApproval) return;
+              setAssessmentApproval(null);
+              void start(assessmentApproval.reply, assessmentApproval.scope);
+            }}>Allow assessment</button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
     <div className="space-y-6 p-5 sm:p-7">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h2 id="guided-title" className="text-xl font-semibold text-slate-950">{taskInProgress?'Task in progress':'Work on a course'}</h2>

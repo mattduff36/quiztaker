@@ -37,7 +37,7 @@ export function structuredResult(
     let quizResult: Record<string,unknown> | undefined;
     try {
       const raw=JSON.parse([...output.matchAll(/^AUTOMATION_RESULT (.+)$/gm)].at(-1)?.[1]||'null')?.quizResult;
-      if(raw&&['passed','failed'].includes(raw.status)) {
+      if(raw&&['passed','failed','graded'].includes(raw.status)) {
         quizResult={status:raw.status};
         for(const field of ['scorePercent','passingScorePercent','questionsTotal','questionsCorrect','questionsIncorrect']) {
           const value=raw[field];

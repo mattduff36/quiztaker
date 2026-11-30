@@ -15,7 +15,7 @@ if the fast path fails.
 
 ---
 
-### NETGEAR Academy AV Certification Level 1, reading-only
+### NETGEAR Academy AV Certification Level 1
 
 - **Fingerprint** — the signed-in course overview is at `/course/view.php`
   on NETGEAR Academy. The Training Modules section lists a guidebook, lesson
@@ -27,6 +27,11 @@ if the fast path fails.
   or any completion status in the portal.
 - **Boundary** — when the goal is reading, leave quiz and assessment links
   unopened. An existing assessment tab is not a source of lesson material.
+- **Assessment** — where the user approves the named quiz, use normal
+  Moodle attempt, answer, pagination, and submission controls. Read the
+  Finished status and Grade row of the attempt review to verify the
+  submission. Use the gradebook to identify completed quizzes before
+  selecting the next one.
 
 ### EOT launch page: incomplete investigation (18 November 2026)
 

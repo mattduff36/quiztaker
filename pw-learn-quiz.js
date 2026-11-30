@@ -94,18 +94,24 @@ function pageShowsPass(snapshot) {
   return recognizeQuizResult(snapshot)?.status === 'passed';
 }
 
-// Skip a model round trip only after Vitriol itself checked a simple radio
-// answer and the portal now shows one enabled, unambiguous intermediate Next.
+// Skip a model round trip only after Vitriol verified the answer and the
+// portal shows one enabled, unambiguous intermediate Next.
 function fastQuizAdvance(snapshot, lastAnswer) {
   if (!lastAnswer?.groupId || !snapshot.question || snapshot.question.id !== lastAnswer.questionId
     || snapshot.question.number >= snapshot.question.total || snapshot.fields?.length
     || snapshot.buttons?.some(control => control.selection || control.kind === 'submission')
-    || !snapshot.choices?.length || snapshot.choices.some(choice =>
-      choice.answerKind !== 'radio' || choice.groupId !== lastAnswer.groupId || typeof choice.checked !== 'boolean')) return null;
-  const checked = snapshot.choices.filter(choice => choice.checked);
-  if (checked.length !== 1 || checked[0].id !== lastAnswer.targetId || checked[0].name !== lastAnswer.name) return null;
+    || !snapshot.choices?.length || snapshot.choices.some(choice => choice.groupId !== lastAnswer.groupId || typeof choice.checked !== 'boolean')) return null;
+  if (lastAnswer.checkboxes) {
+    if (snapshot.choices.length !== lastAnswer.checkboxes.length || !snapshot.choices.some(choice => choice.checked)
+      || snapshot.choices.some(choice => choice.answerKind !== 'checkbox' || !lastAnswer.checkboxes.some(expected =>
+        expected.id === choice.id && expected.name === choice.name && expected.checked === choice.checked))) return null;
+  } else {
+    const checked = snapshot.choices.filter(choice => choice.checked);
+    if (snapshot.choices.some(choice => choice.answerKind !== 'radio') || checked.length !== 1
+      || checked[0].id !== lastAnswer.targetId || checked[0].name !== lastAnswer.name) return null;
+  }
   const next = (snapshot.buttons || []).filter(control => ['quiz-navigation','navigation','content'].includes(control.kind) &&
-    /^(?:go to )?next(?: question)?[ »›→]*$/i.test(control.name.trim()));
+    /^(?:go to )?next(?: question| page)?[ »›→]*$/i.test(control.name.trim()));
   return next.length === 1 ? {action:'click',targetId:next[0].id} : null;
 }
 
@@ -572,10 +578,12 @@ async function readControls(page, role, prefix, navigationOnly, mode = 'read') {
   const candidates = [];
   const counts = { c: 0, k: 0 };
   const viewport = await page.evaluate(() => ({width:innerWidth,height:innerHeight}));
-  for (const frame of await visibleFrames(page)) {
+  const netgearForm = mode === 'quiz' && netgearQuizAttempt(page.url()) && await page.locator('#responseform').count() === 1;
+  for (const frame of netgearForm ? [page.mainFrame()] : await visibleFrames(page)) {
     const box = frame.parentFrame() ? await frame.frameElement().then(element => element.boundingBox()).catch(() => null) : {x:0,y:0};
     if (!box) continue;
-    const locator = navigationOnly ? frame.locator('button, a, [role=button], [role=tab], summary, [onclick], [data-toggle], [data-bs-toggle], [aria-controls], input[type=button], input[type=submit], input[type=image], .dki-element-content.speech-bubble, img.dki-element-content.hasRollover, img.dki-element-content.dki-image-rollover[data-id]') : role === 'answer' ? frame.locator('input[type=radio]:not([role]),input[type=checkbox]:not([role]),[role=radio],[role=checkbox]') : frame.getByRole(role);
+    const scope = netgearForm ? frame.locator('#responseform') : frame;
+    const locator = navigationOnly ? scope.locator('button, a, [role=button], [role=tab], summary, [onclick], [data-toggle], [data-bs-toggle], [aria-controls], input[type=button], input[type=submit], input[type=image], .dki-element-content.speech-bubble, img.dki-element-content.hasRollover, img.dki-element-content.dki-image-rollover[data-id]') : role === 'answer' ? scope.locator('input[type=radio]:not([role]),input[type=checkbox]:not([role]),[role=radio],[role=checkbox]') : scope.getByRole(role);
     const indices = await locator.evaluateAll((elements, view) => {
       const indices = [];
       for (let index = 0; index < elements.length; index += 1) {
@@ -810,6 +818,25 @@ function observedQuestion(text, source, controls) {
   return {id:createHash('sha256').update(`${source}\n${number}/${total}\n${stem}`).digest('hex'),number,total,stem};
 }
 
+function netgearQuizAttempt(address) {
+  try {
+    const url = new URL(address);
+    return url.origin === 'https://academy.netgear.com' && url.pathname === '/mod/quiz/attempt.php';
+  } catch { return false; }
+}
+
+async function netgearQuizQuestion(page, title, source) {
+  const counter = /\(page (\d+) of (\d+)\)/i.exec(title);
+  if (!netgearQuizAttempt(page.url()) || !counter) return undefined;
+  const number = Number(counter[1]), total = Number(counter[2]);
+  if (number < 1 || total < number || total > 10000) return undefined;
+  const visibleQuestion = page.locator('#responseform .que').filter({ visible: true });
+  if (await visibleQuestion.count() !== 1) return undefined;
+  const stem = await visibleQuestion.locator('.qtext').innerText({ timeout: 1000 }).catch(() => '');
+  if (!stem.trim()) return undefined;
+  return { id: createHash('sha256').update(`${source}\n${number}/${total}\n${stem}`).digest('hex'), number, total, stem: stem.slice(0, 1000) };
+}
+
 async function readSnapshot(page, mode = 'read') {
   const sections = [];
   const resultViews = [];
@@ -925,7 +952,7 @@ async function readSnapshot(page, mode = 'read') {
   const matching=await readSabaMatching(page,mode,Boolean(observedQuestion(resultViews.join('\n'),canonicalCourseSource(page.url()),[])));
   buttons.listed=[...matching.listed,...buttons.listed].slice(0,40);
   buttons.handles=new Map([...buttons.handles,...matching.handles]);
-  const answers = riseResultVisible ? { listed: [], handles: new Map() } : await readControls(page, 'answer', '', false);
+  const answers = riseResultVisible ? { listed: [], handles: new Map() } : await readControls(page, 'answer', '', false, mode);
   const handles = new Map([...buttons.handles, ...answers.handles]);
   const fields = [];
   for (const frame of await visibleFrames(page)) {
@@ -968,7 +995,10 @@ async function readSnapshot(page, mode = 'read') {
   } catch { /* A tab closing during observation is not a selectable target. */ }
   const outlines=await readCourseOutlines(page);
   const state=observationFor(page);
-  const question=observedQuestion(resultViews.join('\n'),canonicalCourseSource(page.url()),[...buttons.listed,...answers.listed]);
+  const title=(await page.title().catch(() => '')).slice(0,200);
+  const source=canonicalCourseSource(page.url());
+  const question=observedQuestion(resultViews.join('\n'),source,[...buttons.listed,...answers.listed])
+    ?? (mode === 'quiz' ? await netgearQuizQuestion(page,title,source) : undefined);
   if(state.questionId!==question?.id) {
     for(const key of ['feedback','blockedControl','screenshotBlocked','lastBlockedControl','image','imageUrl','imageIdentity','captureView','matchingCombo','matchingFrame'])delete state[key];
     state.questionId=question?.id;
@@ -977,7 +1007,7 @@ async function readSnapshot(page, mode = 'read') {
   const imageIdentity=image?state.imageIdentity:undefined;
   delete state.image;delete state.imageUrl;
   const snapshot = {
-      title: (await page.title().catch(() => '')).slice(0,200),
+      title,
       url: page.url().slice(0,500),
       text: `${await observePlayerEvidence(page)}\n${buttons.unavailable.length?`Unavailable course controls: ${buttons.unavailable.join(' ')}\n`:''}${state.feedback?`Tool feedback: ${state.feedback}\n`:''}${sections.map(section => section.slice(0, Math.floor(7400 / Math.max(1, sections.length)))).join('\n')}`.slice(0, 8000),
       buttons: buttons.listed,
@@ -1667,6 +1697,13 @@ async function main() {
       if (fastQuiz && !playback && view.question && action.action === 'answer-select') {
         const answer = view.choices.find(choice => choice.id === action.targetId);
         if (answer?.answerKind === 'radio') lastAnswer = {questionId:view.question.id,targetId:answer.id,name:answer.name,groupId:answer.groupId};
+      } else if (fastQuiz && !playback && view.question && action.action === 'answer-group' && action.answers.length === view.choices.length) {
+        const groupId = view.choices[0]?.groupId;
+        if (groupId && view.choices.every(choice => choice.answerKind === 'checkbox' && choice.groupId === groupId)) {
+          const checkboxes = view.choices.map(choice => ({id:choice.id,name:choice.name,
+            checked:action.answers.find(answer => answer.targetId === choice.id)?.checked}));
+          if (checkboxes.every(choice => typeof choice.checked === 'boolean')) lastAnswer = {questionId:view.question.id,groupId,checkboxes};
+        }
       }
       const opened = popup && !switched ? await popup.resolve() : null;
       if (switched) popup?.close();

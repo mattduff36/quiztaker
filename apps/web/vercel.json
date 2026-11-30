@@ -16,6 +16,10 @@
       "regions": ["lhr1"],
       "maxDuration": 30
     },
+    "src/app/api/helper/jobs/**/proposal/route.ts": {
+      "regions": ["lhr1"],
+      "maxDuration": 120
+    },
     "src/app/api/**/*.ts": {
       "maxDuration": 30
     }

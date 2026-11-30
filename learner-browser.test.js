@@ -623,6 +623,29 @@ test('stale observed target cannot be clicked after its label changes', async ()
   } finally { await browser.close(); }
 });
 
+test('NETGEAR attempts use the visible response form and the page counter', async () => {
+  const browser = await chromium.launch({ channel:'chrome', headless:true });
+  try {
+    const page = await browser.newPage();
+    await page.route('https://academy.netgear.com/**',route=>route.fulfill({contentType:'text/html',body:`
+      <title>Module 3 Quiz (page 2 of 3) | NETGEAR Academy</title>
+      <button>Unrelated menu</button>
+      <form id="responseform"><div class="que">
+        <div class="qtext">Select the supported connection.</div>
+        <label><input type="radio" name="answer">First option</label>
+        <label><input type="radio" name="answer">Second option</label>
+      </div><input type="submit" value="Next page"></form>
+    `}));
+    await page.goto('https://academy.netgear.com/mod/quiz/attempt.php?attempt=123&page=1');
+    const {snapshot} = await readSnapshot(page,'quiz');
+    assert.equal(snapshot.question.number,2);
+    assert.equal(snapshot.question.total,3);
+    assert.equal(snapshot.question.stem,'Select the supported connection.');
+    assert.deepEqual(snapshot.buttons.map(button=>button.name),['Next page']);
+    assert.equal(snapshot.choices.length,2);
+  } finally { await browser.close(); }
+});
+
 test('observed existing course tabs can be selected and revisited; unrelated origins and stale tabs are refused', async () => {
   const browser = await chromium.launch({channel:'chrome',headless:true});
   try {

@@ -4,6 +4,18 @@ const { recognizeQuizResult, quizResultPayload } = require('./lib/quiz-result');
 
 const canon = 'Test Results\nQuestions on Test20\nQuestions Correct15\nQuestions Incorrect5\nPercent Correct75%\nPassing Score70%\nPass/Fail: Passed\nOverall Score75%(15 out of20)';
 
+test('NETGEAR recognises only a finished review grade and preserves partial scores', () => {
+  const url = 'https://academy.netgear.com/mod/quiz/review.php?attempt=123';
+  const text = 'Module 2 Quiz\nStatus\nFinished\nMarks\n3.00/3.00\nGrade\n10.00 out of 10.00 (100%)';
+  assert.equal(recognizeQuizResult({url,text}).status,'passed');
+  const partial = recognizeQuizResult({url,text:text.replace('10.00 out of 10.00 (100%)','6.67 out of 10.00 (67%)')});
+  assert.equal(partial.status,'graded');
+  assert.equal(partial.scorePercent,67);
+  assert.equal(quizResultPayload(partial).failures[0].reason,'quiz-grade-recorded');
+  assert.equal(recognizeQuizResult({url:url.replace('review.php','attempt.php'),text}),null);
+  assert.equal(recognizeQuizResult({url,text:text.replace('Finished','In progress')}),null);
+});
+
 test('Saba native result recognizes split labels, actual score, status and threshold without a Results heading',()=>{
   const text='Congratulations, you passed the assessment\nTest score\n100%\nTest status\nPass\nPassing threshold\n80%';
   const result=recognizeQuizResult({resultViews:[text]});

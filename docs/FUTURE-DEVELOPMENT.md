@@ -28,11 +28,37 @@ Propose each newly discovered idea to the owner and record their decision before
 - Browser restart: after updating the helper, an old connected tab snapshot
   can hide Start browser even when the online helper reports Chromium is
   offline. Use the current offline signal to offer browser recovery.
+- Lesson media: the Module 1 embed on NETGEAR Academy reports that the
+  publisher disabled playback on other sites. The direct YouTube page
+  requires sign-in in the VM, while the publisher transcript is available
+  through the normal watch page in the desktop Chrome session. Collected
+  the introduction and all nine module transcripts as study material.
+- Assessment approval: the native confirmation dialog blocks the browser
+  controller's normal page commands. Browser keyboard confirmation worked
+  and Vitriol started the independent run. Use an in-page confirmation
+  dialog so the scope and approval can be verified without leaving Operations.
+- NETGEAR quiz pagination: Vitriol made a separate model request to press
+  Next page after its own answer was already selected. Use the visible
+  question and page counters to verify the same answered question and
+  advance only to the next intermediate page.
+  An active quiz page exposed 219 site controls surrounding the actual
+  response form. Inspect the form directly during NETGEAR attempts.
+- Assessment latency: the learner proposal route was running in Washington,
+  D.C., while its database is in London. Run the proposal route in London
+  to shorten its database round trips.
+- NETGEAR quiz results: the review displays a Finished status and Grade
+  row. Accept that rendered review as evidence of submission and score.
+  A partial score without a published pass mark needs its own status.
 
 Production verification: the Start browser button recovered Chromium, the
 tab refresh returned the signed-in NETGEAR course, and the guidebook action
 reported that the download started. Reading-only assessment checks passed
 in fixtures. The live test opened no quizzes or assessments.
+
+Assessment session checkpoint: Modules 1 and 2 show 100% in NETGEAR.
+Vitriol independently answered and submitted Module 3, which NETGEAR
+records as Finished with 91.67%. The run was stopped at the review after
+submission and Operations was paused. Module 4 is the next quiz.
 
 ## Shipped in helper/site 1.0.21 on 3 November 2026
 

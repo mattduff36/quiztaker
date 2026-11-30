@@ -105,7 +105,7 @@ export function learnerStopMessage(output: string): string | null {
 
 export function observedQuizResult(result: unknown): { heading: string; detail: string } | null {
   const value = (result as { result?: { quizResult?: { status?: unknown; scorePercent?: unknown; passingScorePercent?: unknown } } } | null)?.result?.quizResult;
-  if (value?.status !== 'passed' && value?.status !== 'failed') return null;
+  if (value?.status !== 'passed' && value?.status !== 'failed' && value?.status !== 'graded') return null;
   const percent = (number: unknown) => typeof number === 'number' && Number.isFinite(number) && number >= 0 && number <= 100 ? `${number}%` : null;
   const score = percent(value.scorePercent);
   const threshold = percent(value.passingScorePercent);
@@ -113,7 +113,7 @@ export function observedQuizResult(result: unknown): { heading: string; detail: 
     heading: `Quiz ${value.status}${score ? ` · ${score}` : ''}`,
     detail: [threshold ? `Pass mark ${threshold}.` : '', value.status === 'passed'
       ? 'Check the course progress in the learning portal and finish any remaining lessons.'
-      : 'Review the feedback in the course browser.'].filter(Boolean).join(' '),
+      : value.status === 'graded' ? 'The portal recorded the grade. Check its pass requirement.' : 'Review the feedback in the course browser.'].filter(Boolean).join(' '),
   };
 }
 
