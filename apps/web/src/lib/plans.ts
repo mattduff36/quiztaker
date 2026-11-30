@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { getCapability, linuxPilotAllowsCapability, riskLevels, parseLearnerMode, validateCapabilityInput, type PlanProposal, type PlanTarget } from '@quiztaker/core';
+import { getCapability, linuxPilotAllowsCapability, riskLevels, parseLearnerMode, readCourseBatch, validateCapabilityInput, type PlanProposal, type PlanTarget } from '@quiztaker/core';
 import { capabilityNegotiationError } from '@/lib/capability-negotiation';
 import { assertLearnerDetectionMatch, learnerConstraints, learnerGuidanceText } from '@/lib/learner';
 import {
@@ -36,6 +36,7 @@ export async function createPlan(userId: string, input: CreatePlanInput): Promis
   const helperVersion = await assertHelperSupports(userId, input.helperId, capability.id, capability.version, input.capabilityInput);
   const capabilityInput = { ...(input.capabilityInput ?? { capabilityId: capability.id }) };
   const isLearner = capability.id === 'quiz-learn';
+  const batch = isLearner ? readCourseBatch(capabilityInput.batch) : null;
   const constraints = isLearner
     ? learnerConstraints(parseLearnerMode(capabilityInput.mode), capabilityInput.intent)
     : input.constraints ?? null;
@@ -48,7 +49,13 @@ export async function createPlan(userId: string, input: CreatePlanInput): Promis
       }
     }
     capabilityInput.mode = parseLearnerMode(capabilityInput.mode);
-    await assertLearnerPage(userId, input.helperId, capabilityInput);
+    if (batch) {
+      if (capabilityInput.mode === 'quiz' && capabilityInput.assessmentApproved !== true) throw new Error('Approve assessment actions for these selected items first');
+      await assertBatchRoster(userId, input.helperId, capabilityInput, batch);
+      capabilityInput.batch = batch;
+    } else {
+      await assertLearnerPage(userId, input.helperId, capabilityInput);
+    }
     const guidance = learnerGuidanceText(capabilityInput.guidance);
     if (!guidance.ok) throw new Error(guidance.error);
     if (guidance.guidance) capabilityInput.guidance = guidance.guidance;
@@ -192,6 +199,12 @@ export async function assertHelperSupports(
   if (helper?.platform === 'linux' && !linuxPilotAllowsCapability(capabilityId, capabilityInput)) {
     throw new Error('The VM does not support this action, or assessment approval is missing.');
   }
+  if (capabilityId === 'quiz-learn' && capabilityInput?.batch) {
+    const [major, minor, patch] = (helper?.version ?? '').split('.').map(Number);
+    if (helper?.platform !== 'linux' || !(major > 1 || major === 1 && (minor > 0 || minor === 0 && patch >= 54))) {
+      throw new Error('The selected VM helper needs version 1.0.54 for roster batches.');
+    }
+  }
   const error = capabilityNegotiationError({
     protocolVersion: helper?.protocol_version ?? 1,
     supported: Array.isArray(helper?.supported_capabilities) ? helper.supported_capabilities : [],
@@ -200,6 +213,30 @@ export async function assertHelperSupports(
   });
   if (error) throw new Error(error);
   return helper?.version ?? '';
+}
+
+async function assertBatchRoster(
+  userId: string,
+  helperId: string,
+  input: Record<string, unknown>,
+  batch: NonNullable<ReturnType<typeof readCourseBatch>>,
+): Promise<void> {
+  const target = input.target as {browserSessionId?: string; targetId?: string; revision?: number; fingerprint?: string} | undefined;
+  const stored = await queryOne<{
+    id: string; revision: number;
+    tabs: Array<{targetId: string; cdpTargetId?: string; url: string; fingerprint: string}>;
+    roster: {url?: string; cdpTargetId?: string; courses?: Array<{title: string}>; activities?: Array<{title: string}>} | null;
+  }>(`select id, revision, tabs, roster from browser_sessions where helper_id=$1 and user_id=$2
+      and closed_at is null order by updated_at desc limit 1`, [helperId,userId]);
+  const tab = stored?.tabs.find(item => item.targetId === target?.targetId && item.fingerprint === target?.fingerprint);
+  if (!target || !stored || !tab?.cdpTargetId || stored.id !== target.browserSessionId || Number(stored.revision) !== target.revision
+    || stored.roster?.url !== tab.url || stored.roster.cdpTargetId !== tab.cdpTargetId) {
+    throw new Error('Read the roster on the selected browser tab before starting the batch.');
+  }
+  const rows = (batch.kind === 'certification' ? stored.roster?.courses : stored.roster?.activities) ?? [];
+  if (batch.titles.some(title => rows.filter(row => row.title === title).length !== 1)) {
+    throw new Error('Choose unambiguous items from the selected roster.');
+  }
 }
 
 async function assertLearnerPage(

@@ -103,6 +103,7 @@ export function validateCapabilityInput(
       return withDryRun(argsForTarget(input.target), input.dryRun === true);
     case 'quiz-learn':
       parseLearnerIntent(input.intent, parseLearnerMode(input.mode));
+      readCourseBatch(input.batch);
       return withDryRun(argsForTarget(input.target), input.dryRun === true);
     case 'cert-batch':
       return withDryRun({ ok: true, args: onlyArgs(input.titles) }, input.dryRun === true);
@@ -117,6 +118,16 @@ export function validateCapabilityInput(
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Capability input is invalid' };
   }
+}
+
+export function readCourseBatch(value: unknown): {kind: 'certification' | 'class'; titles: string[]} | null {
+  if (value == null) return null;
+  if (typeof value !== 'object') throw new Error('Choose a valid course roster');
+  const {kind, titles} = value as {kind?: unknown; titles?: unknown};
+  if (kind !== 'certification' && kind !== 'class') throw new Error('Choose a valid course roster');
+  const names = onlyArgs(titles).map(arg => arg.slice('--only='.length));
+  if (names.length > 30 || new Set(names).size !== names.length) throw new Error('Select up to 30 distinct roster items');
+  return {kind, titles: names};
 }
 
 export function resolveScriptArgs(

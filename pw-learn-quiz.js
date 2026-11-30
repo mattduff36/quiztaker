@@ -51,6 +51,7 @@ const { recognizeQuizResult, quizResultPayload } = require('./lib/quiz-result');
 const { readBrainshark, listeningQuestion, playbackApproved, playbackControl, setPlaybackSpeed, closeBrainsharkReaders, CONTINUE_LISTENING_QUESTION } = require('./lib/brainshark-player');
 const { launchSelectedCourse, originatingSabaPage, finishSabaCourse, protectSabaPopups, sabaAddress, currentCourseSuccessful } = require('./lib/course-launch');
 const {certificationAddress,runCertificationLearning}=require('./lib/certification-learning');
+const {runSelectedBatch}=require('./lib/selected-course-batch');
 const { COURSE_EXIT_LABEL, createStorylineFinalizer } = require('./lib/storyline-finalization');
 const {storylineRoot,collectStorylineMaterial}=require('./lib/storyline-material');
 const { publicationRoot, collectAuthoredMaterial } = require('./lib/authored-material');
@@ -88,6 +89,21 @@ function parseLearnQuizArgs(argv) {
 
 function pageShowsPass(snapshot) {
   return recognizeQuizResult(snapshot)?.status === 'passed';
+}
+
+// Skip a model round trip only after Vitriol itself checked a simple radio
+// answer and the portal now shows one enabled, unambiguous intermediate Next.
+function fastQuizAdvance(snapshot, lastAnswer) {
+  if (!lastAnswer?.groupId || !snapshot.question || snapshot.question.id !== lastAnswer.questionId
+    || snapshot.question.number >= snapshot.question.total || snapshot.fields?.length
+    || snapshot.buttons?.some(control => control.selection || control.kind === 'submission')
+    || !snapshot.choices?.length || snapshot.choices.some(choice =>
+      choice.answerKind !== 'radio' || choice.groupId !== lastAnswer.groupId || typeof choice.checked !== 'boolean')) return null;
+  const checked = snapshot.choices.filter(choice => choice.checked);
+  if (checked.length !== 1 || checked[0].id !== lastAnswer.targetId || checked[0].name !== lastAnswer.name) return null;
+  const next = (snapshot.buttons || []).filter(control => ['quiz-navigation','navigation','content'].includes(control.kind) &&
+    /^(?:go to )?next(?: question)?[ »›→]*$/i.test(control.name.trim()));
+  return next.length === 1 ? {action:'click',targetId:next[0].id} : null;
 }
 
 function parseAskUser(action) {
@@ -1317,6 +1333,7 @@ async function main() {
   const options = parseLearnQuizArgs(process.argv);
   const mode = process.env.VITRIOL_LEARNER_MODE === 'quiz' ? 'quiz' : 'read';
   const coordinated = process.env.VITRIOL_COORDINATE === '1';
+  const batchChild = process.env.VITRIOL_BATCH_CHILD === '1';
   const browser = await chromium.connectOverCDP(CDP_URL);
   let reader = null;
   let landing = null;
@@ -1333,6 +1350,19 @@ async function main() {
       console.log(`Dry run: quiz-learn observed "${snapshot.title || 'untitled'}"`);
       return;
     }
+    if (process.env.VITRIOL_SELECTED_BATCH) {
+      const batch = JSON.parse(process.env.VITRIOL_SELECTED_BATCH);
+      if (!['certification','class'].includes(batch.kind) || !Array.isArray(batch.titles) ||
+        !batch.titles.length || batch.titles.length > 30 || new Set(batch.titles).size !== batch.titles.length ||
+        batch.titles.some(title => typeof title !== 'string' || !title.trim() || title.length > 500) ||
+        (mode === 'quiz' && batch.assessmentApproved !== true)) throw Error('Invalid or unapproved roster batch');
+      const outcome = await runSelectedBatch(page, {...batch,assessmentApproved:mode === 'quiz' && batch.assessmentApproved === true});
+      console.log(`LEARNER_TABS ${JSON.stringify(await listBrowserTabs(browser))}`);
+      console.log(`AUTOMATION_RESULT ${JSON.stringify({...outcome,selectedBatch:true})}`);
+      if (outcome.completed !== outcome.total) process.exitCode = 1;
+      return;
+    }
+    if (batchChild && certificationAddress(page.url())) throw Error('The selected module returned to a certification overview before it could be verified');
     if(certificationAddress(page.url())){
       const outcome=await runCertificationLearning(page,mode);
       console.log(`AUTOMATION_RESULT ${JSON.stringify(outcome)}`);
@@ -1393,6 +1423,8 @@ async function main() {
     }
     if(landing===page && await currentCourseSuccessful(landing) && await verifyCourse())return;
     let coordinatedStalls=0;
+    const fastQuiz = mode === 'quiz' && !coordinated && process.env.VITRIOL_FAST_QUIZ === '1';
+    let lastAnswer = null;
     const collectedPublications = new Set();
     const timelineWaits=new Map();
     for (let step = 1; step <= MAX_STEPS; step += 1) {
@@ -1456,6 +1488,7 @@ async function main() {
         }
       }
       let { snapshot, handles } = await readSnapshot(page, mode);
+      if (batchChild) snapshot.tabs = [];
       if ((mode === 'read' || process.env.VITRIOL_LEARNER_INTENT) && !snapshot.choices.length) {
         for (const frame of await visibleFrames(page)) {
           const root = publicationRoot(frame.url()) || storylineRoot(frame.url());
@@ -1497,9 +1530,11 @@ async function main() {
         timelineWaits.set(timelineKey,waited+timelineDelay);
         await new Promise(resolve=>setTimeout(resolve,timelineDelay));step-=1;continue;
       }
+      const advance = fastQuiz && !playback ? fastQuizAdvance(snapshot, lastAnswer) : null;
+      lastAnswer = null;
       let action;
       try {
-        action = await reader.request(snapshot);
+        action = advance || await reader.request(snapshot);
       } catch (error) {
         if (error?.message !== 'Learner step cap reached') throw error;
         break;
@@ -1508,6 +1543,7 @@ async function main() {
       // for verify/ask-user so a terminal view wins before action/repeat guards.
       if(page.isClosed()) {step-=1;continue;}
       const current = await readSnapshot(page, mode);
+      if (batchChild) current.snapshot.tabs = [];
       if (await finalizeCurrentStoryline()) return;
       if (playback) current.snapshot.playback=await readBrainshark(page);
       const currentResult = mode === 'quiz' ? recognizeQuizResult(current.snapshot) : null;
@@ -1606,6 +1642,10 @@ async function main() {
         continue;
       }
       if (switched) page = switched;
+      if (fastQuiz && !playback && view.question && action.action === 'answer-select') {
+        const answer = view.choices.find(choice => choice.id === action.targetId);
+        if (answer?.answerKind === 'radio') lastAnswer = {questionId:view.question.id,targetId:answer.id,name:answer.name,groupId:answer.groupId};
+      }
       const opened = popup && !switched ? await popup.resolve() : null;
       if (switched) popup?.close();
       if (opened) {
@@ -1645,6 +1685,7 @@ module.exports = {
   parseLearnQuizArgs,
   localActionAllowed,
   pageShowsPass,
+  fastQuizAdvance,
   learnerQuestionPayload,
   learnerQuestionLine,
   LEARNER_NEEDS_INPUT,

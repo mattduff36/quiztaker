@@ -399,6 +399,14 @@ Windows helper. For an ongoing rollback,
 remove the production pin before building another Windows-enabled release.
 Preserve the original helper pairing, browser profile and account history.
 
+For a Saba certification or class, select its roster tab in Operations and
+open Advanced tools. **Dry run** reads the roster. **Complete selected** or
+**Complete class activities** runs the selected items sequentially and checks
+each result in the portal. Assessment actions require the batch approval.
+After an interruption, resolve any open attempt in the browser before using
+**Resume selected items** from the original roster. Previously verified items
+are skipped based on current portal status.
+
 For compatibility, Vitriol Helper keeps mutable state under the legacy
 `%LOCALAPPDATA%\QuizTaker Helper\` path. MSI upgrades and uninstall must not
 delete this directory.

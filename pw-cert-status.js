@@ -13,6 +13,8 @@
 // Usage: node pw-cert-status.js
 
 const { chromium } = require('playwright');
+const { browserTargetId, selectBrowserPage } = require('./lib/browser-tabs');
+const { readClassActivities, readClassMeta } = require('./lib/class-status');
 const {
   extractCertId,
   getLandingTab,
@@ -30,8 +32,15 @@ async function main() {
       console.log(JSON.stringify({ certId: null, reason: 'no-pages' }));
       return;
     }
-    const landing = getLandingTab(ctx);
+    const landing = process.argv[2] || process.env.VITRIOL_CDP_TARGET_ID
+      ? await selectBrowserPage(browser.contexts().flatMap(context => context.pages()), Number(process.argv[2] || 0))
+      : getLandingTab(ctx);
     const url = landing.url();
+    if (/^https:\/\/hpi-external\.sabacloud\.com\/[^?#]*\/learningeventdetail[;/]/i.test(url)) {
+      const [meta, activities] = await Promise.all([readClassMeta(landing),readClassActivities(landing,{strict:true})]);
+      console.log(JSON.stringify({...meta,url,cdpTargetId:await browserTargetId(landing),activities}));
+      return;
+    }
     const certId = extractCertId(url);
     if (!certId || !/ledetail/i.test(url)) {
       console.log(JSON.stringify({ certId: null, reason: 'no-ledetail-tab', url }));
@@ -44,6 +53,7 @@ async function main() {
       certTitle: meta.certTitle,
       pathPct: meta.pathPct,
       url,
+      cdpTargetId: await browserTargetId(landing),
       courses,
     }, null, 2));
   } finally {

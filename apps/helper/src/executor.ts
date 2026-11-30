@@ -123,6 +123,7 @@ export function startJob(
   const selectedTab = targetArgument >= 0
     ? readBrowserSession()?.tabs.find(tab => tab.targetId === envelope.payload.args[targetArgument + 1]) : undefined;
   const selectedCapture = ['quick-scrape','quiz-learn'].includes(capability.id) ? selectedTab : undefined;
+  const isolatedBatch = process.platform === 'linux' && capability.id === 'quiz-learn' && Boolean(envelope.payload.input?.batch);
   if (capability.id === 'quick-scrape' && !selectedCapture?.url) throw new Error('The selected course tab is no longer available.');
   const child = spawn(process.env.QUIZTAKER_NODE_PATH || process.execPath, [
     scriptPath,
@@ -130,11 +131,16 @@ export function startJob(
   ], {
     cwd: getAutomationRoot(),
     windowsHide: false,
+    detached: isolatedBatch,
     env: {
       ...process.env,
       VITRIOL_CDP_TARGET_ID: selectedTab?.cdpTargetId || '',
       VITRIOL_CAPTURE_TARGET: selectedCapture?.url || '',
       VITRIOL_LEARNER_MODE: capability.id === 'quiz-learn' ? parseLearnerMode(envelope.payload.input?.mode) : 'read',
+      VITRIOL_SELECTED_BATCH: capability.id === 'quiz-learn' && envelope.payload.input?.batch
+        ? JSON.stringify({...envelope.payload.input.batch as object, assessmentApproved: envelope.payload.input.assessmentApproved === true}) : '',
+      VITRIOL_BATCH_CHILD: '',
+      VITRIOL_FAST_QUIZ: process.platform === 'linux' && capability.id === 'quiz-learn' && envelope.payload.input?.mode === 'quiz' ? '1' : '',
       VITRIOL_COORDINATE: capability.id === 'quiz-learn' && envelope.payload.input?.intent === 'coordinate' ? '1' : '',
       VITRIOL_LEARNER_INTENT: capability.id === 'quiz-learn' ? String(envelope.payload.input?.intent || '') : '',
       VITRIOL_LEARNER_CONVERSATION: capability.id === 'quiz-learn' ? String(envelope.payload.input?.conversationId || '') : '',
@@ -251,7 +257,10 @@ export function startJob(
         return;
       }
       isCancelled = true;
-      if (child.pid) killTree(child.pid);
+      if (child.pid && isolatedBatch) {
+        try { process.kill(-child.pid, 'SIGTERM'); }
+        catch { /* The isolated batch has already exited. */ }
+      } else if (child.pid) killTree(child.pid);
       child.kill();
     },
   };

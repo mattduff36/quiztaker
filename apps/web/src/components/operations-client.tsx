@@ -36,6 +36,7 @@ interface CourseRow {
   action?: string;
   isBlocked?: boolean;
   blockedReason?: string;
+  targetKind?: string;
 }
 
 interface DetectionSnapshot {
@@ -70,12 +71,12 @@ interface ContextResponse {
     updated_at?: string;
     browser_change_token?:string|null;
     tabs: TabRow[];
-    roster: { certTitle?: string; courses?: CourseRow[]; activities?: CourseRow[] } | null;
+    roster: { certTitle?: string; classTitle?: string; url?: string; cdpTargetId?: string; courses?: CourseRow[]; activities?: CourseRow[] } | null;
     detection: DetectionSnapshot | null;
   } | null;
   recentUrls?: Array<{ url: string; title: string; seen_count: number }>;
   captures?: Array<{ id: string; title: string; fingerprint: string | null }>;
-  activeJob?: { id: string; status: string; stopping?: boolean; capability_id?: string; input?: { target?: { targetId?: string; browserSessionId?: string; fingerprint?: string } }; outcome?: { verified?: boolean; status?: string; operatorResolution?: {result: 'completed' | 'failed'; requestedAt: string; resolvedAt?: string} }; diagnosis?: Diagnosis | null; output_url?: string; result?: unknown } | null;
+  activeJob?: { id: string; status: string; stopping?: boolean; capability_id?: string; input?: { target?: { targetId?: string; browserSessionId?: string; fingerprint?: string }; batch?: {kind:'certification' | 'class'; titles:string[]} }; outcome?: { verified?: boolean; status?: string; operatorResolution?: {result: 'completed' | 'failed'; requestedAt: string; resolvedAt?: string} }; diagnosis?: Diagnosis | null; output_url?: string; result?: unknown } | null;
   latestTask?: ContextResponse['activeJob'];
   parityEnabled?: boolean;
   learnerEnabled?: boolean;
@@ -147,6 +148,8 @@ function OperationsSession(props:{helperId:string}) {
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
   const [output, setOutput] = useState('');
+  const [previewTarget, setPreviewTarget] = useState('');
+  const [allowBatchAssessment, setAllowBatchAssessment] = useState(false);
   const [outputJobId, setOutputJobId] = useState('');
   const [job, setJob] = useState<ContextResponse['activeJob']>(null);
   const [operationBusy, setBusy] = useState(false);
@@ -392,7 +395,15 @@ function OperationsSession(props:{helperId:string}) {
   const activityItems = session?.roster?.activities
     ?? (session?.detection?.selection?.kind === 'class-activities' ? session.detection.selection.items ?? [] : []);
   const rosterItems = courseItems.length ? courseItems : activityItems;
-  const runnable = rosterItems.filter((item) => !item.isBlocked);
+  const runnable = rosterItems.filter((item) => !item.isBlocked && !/^(?:Successful|Completed(?: Successfully)?)$/i.test(item.status ?? ''));
+  const rosterCurrent = Boolean(selected?.cdpTargetId && session?.roster?.url === selected.url && session.roster.cdpTargetId === selected.cdpTargetId);
+  const previewReady = rosterCurrent && selected?.targetId === previewTarget;
+  const previousBatch = context?.latestTask;
+  const savedBatch = previousBatch?.input?.batch;
+  const lastBatchResult = (previousBatch?.result as {result?:{batchResult?:{completed:number;total:number;blocked?:string}}}|undefined)?.result?.batchResult;
+  const canResumeBatch = Boolean(savedBatch && ['failed','cancelled','helper-offline','awaiting-input'].includes(previousBatch?.status ?? '')
+    && selected && previousBatch?.input?.target?.targetId === selected.targetId
+    && previousBatch.input.target.fingerprint === selected.fingerprint);
 
   const targetInput = useMemo(() => {
     if (!session || !selected) return undefined;
@@ -403,6 +414,18 @@ function OperationsSession(props:{helperId:string}) {
       fingerprint: selected.fingerprint,
     };
   }, [selected, session]);
+
+  function runRosterBatch(kind: 'certification' | 'class', titles: string[], resuming = false) {
+    if (!targetInput || !rosterCurrent || !titles.length) return;
+    const mode = allowBatchAssessment ? 'quiz' : 'read';
+    if (resuming && !window.confirm('Check the VM browser first. If a module or quiz is still open, finish or resume it there. Continue from this roster?')) return;
+    if (allowBatchAssessment && !window.confirm(`Allow Vitriol to answer and submit assessments in these selected items?\n\n${titles.join('\n')}`)) return;
+    void run('quiz-learn', {
+      capabilityId:'quiz-learn',target:targetInput,batch:{kind,titles},mode,
+      ...(allowBatchAssessment ? {assessmentApproved:true,intent:'read-and-assess'} : {}),
+      objective: 'Work through the selected roster items in order and verify each result in the portal.',
+    }, false);
+  }
 
   async function run(capabilityId: string, capabilityInput: Record<string, unknown>, confirm: boolean) {
     if (actionLock.current || guidedLock.current || busy || active) return;
@@ -790,15 +813,31 @@ function OperationsSession(props:{helperId:string}) {
         </Panel>
       </div>
 
-      <Panel title={session?.roster?.certTitle || 'Current certification'} meta={<button className="text-xs font-semibold text-cyan-800" disabled={!browserReady || busy || Boolean(active)} onClick={() => run('cert-status', { capabilityId: 'cert-status', ...(targetInput ? { target: targetInput } : {}) }, true)}>Read roster</button>}>
+      <Panel title={session?.roster?.certTitle || session?.roster?.classTitle || 'Course roster'} meta={<button className="text-xs font-semibold text-cyan-800" disabled={!browserReady || busy || Boolean(active)} onClick={() => {setPreviewTarget(''); void run('cert-status', { capabilityId: 'cert-status', ...(targetInput ? { target: targetInput } : {}) }, true);}}>Read roster</button>}>
         <div className="space-y-2 p-4">
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedTitles.length === runnable.length && runnable.length > 0} onChange={(event) => setSelectedTitles(event.target.checked ? runnable.map((item) => item.title) : [])} /> Select all runnable</label>
           {rosterItems.map((item) => (
             <label key={item.title} className="flex items-center justify-between gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">
               <span className="flex items-center gap-2"><input type="checkbox" disabled={item.isBlocked} checked={selectedTitles.includes(item.title)} onChange={(event) => setSelectedTitles((current) => event.target.checked ? [...current, item.title] : current.filter((title) => title !== item.title))} />{item.title}</span>
-              <span className="text-xs text-slate-500">{item.isBlocked ? item.blockedReason || 'Blocked' : item.status}</span>
+              <span className="text-xs text-slate-500">{previewReady && !item.isBlocked && !/^(?:Successful|Completed(?: Successfully)?)$/i.test(item.status ?? '')
+                ? item.targetKind === 'assessment' || /\b(?:quiz|exam|assessment|test|knowledge check)\b/i.test(item.title) ? 'Assessment approval required' : 'Ready to queue'
+                : item.isBlocked ? (item.blockedReason === 'prerequisites-incomplete' ? 'Waiting for prerequisites' : item.blockedReason || 'Blocked') : item.status}</span>
             </label>
           ))}
+          {context?.vmOnly && <div className="space-y-3">
+            {lastBatchResult && <p role="status" className="text-sm text-slate-700">
+              {lastBatchResult.completed} of {lastBatchResult.total} selected items verified.
+              {lastBatchResult.blocked ? ` Paused at ${lastBatchResult.blocked}.` : ''}
+            </p>}
+            {previewReady && <p role="status" className="text-sm text-slate-600">Dry run. Review the current roster above before choosing any items to queue.</p>}
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={allowBatchAssessment} onChange={event=>setAllowBatchAssessment(event.target.checked)} /> Allow assessment actions for this batch</label>
+            <div className="flex flex-wrap gap-2">
+              <Action disabled={!browserReady || !targetInput || busy || Boolean(active)} onClick={() => {if(selected && targetInput){setPreviewTarget(selected.targetId);void run('cert-status',{capabilityId:'cert-status',target:targetInput},true);}}}>Dry run</Action>
+              {courseItems.length > 0 && <Action disabled={!browserReady || !rosterCurrent || !courseItems.some(row=>selectedTitles.includes(row.title)) || busy || Boolean(active)} onClick={() => runRosterBatch('certification', courseItems.filter(row=>selectedTitles.includes(row.title)).map(row=>row.title))}>Complete selected</Action>}
+              {activityItems.length > 0 && <Action disabled={!browserReady || !rosterCurrent || !activityItems.some(row=>selectedTitles.includes(row.title)) || busy || Boolean(active)} onClick={() => runRosterBatch('class',activityItems.filter(row=>selectedTitles.includes(row.title)).map(row=>row.title))}>Complete class activities</Action>}
+              {savedBatch && canResumeBatch && <Action disabled={!browserReady || !rosterCurrent || busy || Boolean(active)} onClick={() => runRosterBatch(savedBatch.kind,savedBatch.titles,true)}>Resume selected items</Action>}
+            </div>
+          </div>}
           {!rosterItems.length ? <p className="text-sm text-slate-500">No roster snapshot yet.</p> : null}
           {activityItems.filter((item) => !rosterItems.some((row) => row.title === item.title)).map((item) => (
             <label key={`activity-${item.title}`} className="flex items-center justify-between gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">

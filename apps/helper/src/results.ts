@@ -16,6 +16,15 @@ export function structuredResult(
     return { ...resultEnvelope(capabilityId, code === 0 && Boolean(recording), recording || {}) };
   }
   if (capabilityId === 'quiz-learn') {
+    let batchResult: {completed:number;total:number;blocked?:string} | undefined;
+    try {
+      const raw = JSON.parse([...output.matchAll(/^AUTOMATION_RESULT (.+)$/gm)].at(-1)?.[1] || 'null');
+      if (raw?.selectedBatch === true && Number.isInteger(raw.completed) && Number.isInteger(raw.total)
+        && raw.completed >= 0 && raw.total >= 1 && raw.completed <= raw.total && raw.total <= 30) {
+        batchResult = {completed:raw.completed,total:raw.total,
+          ...(typeof raw.failures?.[0]?.title === 'string' ? {blocked:raw.failures[0].title.slice(0,500)} : {})};
+      }
+    } catch { /* Text output remains available if a batch ended early. */ }
     let courseResult: {status:'completed';title:string;evidence:string[]} | undefined;
     try {
       const raw=JSON.parse([...output.matchAll(/^AUTOMATION_RESULT (.+)$/gm)].at(-1)?.[1]||'null')?.courseResult;
@@ -41,10 +50,10 @@ export function structuredResult(
     try {
       const tabs: unknown = marker ? JSON.parse(marker) : null;
       if (Array.isArray(tabs) && tabs.every((tab) => tab && Number.isInteger(tab.idx) && typeof tab.url === 'string' && typeof tab.title === 'string')) {
-        return { ...resultEnvelope(capabilityId, code === 0, { browserSession: replaceBrowserSession(tabs), ...(quizResult?{quizResult}:{}), ...(courseResult?{courseResult}:{}) }) };
+        return { ...resultEnvelope(capabilityId, code === 0, { browserSession: replaceBrowserSession(tabs), ...(quizResult?{quizResult}:{}), ...(courseResult?{courseResult}:{}), ...(batchResult?{batchResult}:{}) }) };
       }
     } catch { /* Invalid evidence must not change the current browser session. */ }
-    if(quizResult||courseResult)return {...resultEnvelope(capabilityId,code===0,{...(quizResult?{quizResult}:{}),...(courseResult?{courseResult}:{})})};
+    if(quizResult||courseResult||batchResult)return {...resultEnvelope(capabilityId,code===0,{...(quizResult?{quizResult}:{}),...(courseResult?{courseResult}:{}),...(batchResult?{batchResult}:{})})};
   }
   if (capabilityId === 'cdp-check') {
     const connected = Boolean((parsed as { ok?: boolean } | null)?.ok);

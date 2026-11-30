@@ -81,7 +81,7 @@ export async function POST(
     capability_id: string;
     attempt_id: string;
     constraints: { mode?: unknown; intent?: unknown; maxSteps?: number; submissionAuthorized?: boolean } | null;
-    input: { mode?: unknown; intent?: unknown; guidance?: unknown; conversationId?: unknown } | null;
+    input: { mode?: unknown; intent?: unknown; guidance?: unknown; conversationId?: unknown; batch?: {titles?: unknown[]} } | null;
     browser_session_id: string | null;
   }>(
     `select jobs.status, jobs.cancel_requested, jobs.capability_id, plans.attempt_id, plans.constraints, plans.input,
@@ -168,7 +168,8 @@ export async function POST(
   } : snapshot;
   const composed = composeLearnerSnapshot(currentView, retained);
   const modelSnapshot = withStandingInstructions(playerKnowledge ? withPlayerKnowledge(composed, playerKnowledge) : composed, instructions);
-  const maxSteps = Math.min(LEARNER_MAX_STEPS, Number(job.constraints?.maxSteps ?? LEARNER_MAX_STEPS));
+  const perCourseSteps = Math.min(LEARNER_MAX_STEPS, Number(job.constraints?.maxSteps ?? LEARNER_MAX_STEPS));
+  const maxSteps = Math.min(400, perCourseSteps * (job.input?.batch?.titles?.length || 1));
   const reserved = await withTransaction(async (sql) => {
     const [current] = await sql<{status:string;cancel_requested:boolean}>(
       `select status,cancel_requested from jobs
