@@ -41,6 +41,10 @@ test('encrypted isolated helper-browser roundtrip uses existing tabs with stable
     await send({type:'forward'});assert.equal(page.url(),'https://course.invalid/next');
     await page.evaluate(()=>{(window as unknown as {reloadMarker:boolean}).reloadMarker=true;});
     await send({type:'reload'});assert.equal(await page.evaluate(()=>Boolean((window as unknown as {reloadMarker?:boolean}).reloadMarker)),false);
+    await send({type:'stop'});
+    assert.equal(page.url(),'https://course.invalid/next');
+    await send({type:'navigate',url:'https://course.invalid/address-bar'});
+    assert.equal(page.url(),'https://course.invalid/address-bar');
     const stale=await adapter.frame(true);
     await page.evaluate(()=>scrollTo(0,800));
     await assert.rejects(adapter.input({...stale,type:'key',key:'Enter',geometry:stale.geometry,tabId:stale.tabId},()=>true),/geometry changed/);
@@ -63,7 +67,7 @@ test('manual launch follows the new player tab and scrolling reaches a nested co
   try {
     const context=await browser.newContext({viewport:{width:980,height:720}});
     await context.route('**/*',route=>route.fulfill({contentType:'text/html',body:route.request().url().includes('/player')
-      ? '<title>Player</title><main id="pane" style="position:fixed;inset:0;overflow:auto"><div style="height:3000px">Lesson</div></main>'
+      ? '<title>Player</title><main id="pane" style="position:fixed;inset:0 auto 0 0;width:300px;overflow:auto"><div style="height:3000px">Lesson</div></main>'
       : '<title>Launch</title><button onclick="window.open(\'/player\',\'player\',\'popup,width=300,height=200\')">Continue</button>'}));
     const page=await context.newPage();await page.goto('https://course.invalid/launch');
     const adapter=new RemoteBrowser('http://127.0.0.1:1',browser);
@@ -74,7 +78,7 @@ test('manual launch follows the new player tab and scrolling reaches a nested co
     assert.notEqual(playerFrame.tabId,first.tabId,'remote view follows the actual child tab');
     const child=context.pages().find(p=>p!==page)!;await child.waitForURL('**/player');
     playerFrame=await adapter.frame(true);
-    await adapter.input({type:'scroll',frameId:playerFrame.frameId,tabId:playerFrame.tabId,geometry:playerFrame.geometry,x:0,y:400},()=>true);
+    await adapter.input({type:'scroll',frameId:playerFrame.frameId,tabId:playerFrame.tabId,geometry:playerFrame.geometry,x:0,y:400,at:{x:150,y:170}},()=>true);
     await child.waitForFunction(()=>document.querySelector('#pane')!.scrollTop>0);
     const back=await adapter.frame(true);
     await adapter.input({type:'select-tab',targetId:first.tabId,frameId:back.frameId,tabId:back.tabId,geometry:back.geometry},()=>true);

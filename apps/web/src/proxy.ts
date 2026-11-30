@@ -8,6 +8,7 @@ export default function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     '/',
+    '/course-browser',
     '/helper/:path*',
     '/history/:path*',
     '/learning/:path*',

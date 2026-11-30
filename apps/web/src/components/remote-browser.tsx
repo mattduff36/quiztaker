@@ -1,12 +1,24 @@
 'use client';
 import { useEffect,useEffectEvent,useRef,useState } from 'react';
-import { RefreshCw,Hand,Eye,ArrowDown,ArrowUp,ArrowLeft,ArrowRight,Send,Minimize2,Maximize2,X } from 'lucide-react';
-import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,REMOTE_KEYS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
+import { RefreshCw,Hand,Eye,ArrowDown,ArrowUp,ArrowLeft,ArrowRight,Send,Minimize2,Maximize2,ExternalLink,Square,X } from 'lucide-react';
+import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,safeRemoteUrl,REMOTE_KEYS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
 import { readJsonResponse } from '@/lib/operations-readiness';
 import { BrowserPictureInPicture } from './browser-picture-in-picture';
 type Relay={helperKey?:string|null;frame?:SealedRemote|null;manual?:boolean;reserved?:boolean;controlBlocked?:boolean;status?:string;acknowledgedSeq?:number};
 type Endpoint={context:RemoteContext;privateKey:CryptoKey;key?:CryptoKey;frameSeq:number;inputSeq:number};
-export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:string;onManual:()=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void}) {
+type BufferedInput = Extract<RemoteAction,{type:'key'|'type'|'scroll'}>;
+type QueuedInput = {tabId:string;url:string;action:BufferedInput};
+const clampWheel = (value:number) => Math.max(-2000,Math.min(2000,value));
+
+function browserPoint(frame:RemoteFrame,image:HTMLImageElement,x:number,y:number) {
+  const rect=image.getBoundingClientRect();
+  return {
+    x:Math.min(frame.geometry.width-1,Math.max(0,(x-rect.left)*frame.geometry.width/rect.width)),
+    y:Math.min(frame.geometry.height-1,Math.max(0,(y-rect.top)*frame.geometry.height/rect.height)),
+  };
+}
+
+export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:string;onManual?:()=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canPopOut?:boolean}) {
   const [frame,setFrame]=useState<RemoteFrame|null>(null);
   const [relay,setRelay]=useState<Relay>({});
   const [error,setError]=useState('');
@@ -17,6 +29,13 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   const [reconnect,setReconnect]=useState(0);
   const [visible,setVisible]=useState(true);
   const [clock,setClock]=useState(Date.now());
+  const [queueVersion,updateQueue]=useState(0);
+  const [address,setAddress]=useState<string|null>(null);
+  const queue=useRef<QueuedInput[]>([]);
+  const imageRef=useRef<HTMLImageElement>(null);
+  const keyboardRef=useRef<HTMLTextAreaElement>(null);
+  const controlRef=useRef<HTMLButtonElement>(null);
+  const minimumFrame=useRef(0);
   const sentAt=useRef(0);
   const [uncertain,setUncertain]=useState(false);
   const endpoint=useRef<Endpoint|null>(null);
@@ -41,6 +60,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     let current:Endpoint|undefined;
     const openedAt=Date.now();
     inputLock.current=false;setPending(false);setUncertain(false);selectedTab.current=null;
+    queue.current=[];minimumFrame.current=0;setAddress(null);
     async function poll() {
       if(disposed||!current)return;
       try{
@@ -57,7 +77,10 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
           else if(!selectedTab.current&&!preferred.current)onTab.current?.(image.tabId);
         }
         if(disposed)return;
-        if(Number(value.acknowledgedSeq??0)>=current.inputSeq&&value.status?.startsWith('Action not confirmed'))selectedTab.current=null;
+        if(Number(value.acknowledgedSeq??0)>=current.inputSeq&&value.status?.startsWith('Action not confirmed')){
+          selectedTab.current=null;
+          if(queue.current.length){queue.current=[];setActionError('The last action was not confirmed. Pending keyboard and mouse input was cleared.');}
+        }
         setRelay(value);setError('');
       }catch(cause){if(!disposed&&document.visibilityState!=='hidden'){setRelay(value=>({...value,manual:false}));setError(cause instanceof Error?cause.message:'Browser disconnected. Reconnect to retry.');}}
       finally{if(!disposed)timer=setTimeout(()=>void poll(),800);}
@@ -88,8 +111,9 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   const fresh=Boolean(frame&&clock-frame.capturedAt<8000&&!error);
   const waiting=commandSeq>Number(relay.acknowledgedSeq??0);
   useEffect(()=>{if(waiting&&sentAt.current&&clock-sentAt.current>12_000)setUncertain(true);},[waiting,clock]);
-  const canInput=relay.manual===true&&fresh&&!pending&&!waiting&&!uncertain;
-  const canChoose=fresh&&!pending&&!waiting&&!uncertain;
+  const updatedFrame=commandSeq===0||Boolean(endpoint.current&&endpoint.current.frameSeq>minimumFrame.current);
+  const canInput=relay.manual===true&&fresh&&!pending&&!waiting&&!uncertain&&updatedFrame;
+  const canChoose=fresh&&!pending&&!waiting&&!uncertain&&updatedFrame;
   const preferred=useRef(props.selectedCdpTargetId);
   useEffect(()=>{preferred.current=props.selectedCdpTargetId;},[props.selectedCdpTargetId]);
   const followPreferred=useEffectEvent(()=>{
@@ -104,13 +128,13 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   async function control(action:'control'|'release') {
     const current=endpoint.current;
     if(!current||inputLock.current)return false;
-    inputLock.current=true;setPending(true);
+    inputLock.current=true;setPending(true);queue.current=[];
     setActionError('');
     try{
       await request(current.context,action);
       if(endpoint.current!==current)return;
       setRelay(value=>({...value,manual:false,reserved:action==='control',controlBlocked:action==='release',status:action==='control'?'Stopping automation; waiting for the helper to be idle':'Manual control released'}));
-      onManual.current();
+      onManual.current?.();
       return true;
     }catch(cause){if(endpoint.current===current)setActionError(cause instanceof Error?cause.message:'Control request failed.');return false;}
     finally{if(endpoint.current===current){inputLock.current=false;if(mounted.current)setPending(false);}}
@@ -122,6 +146,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     setActionError('');
     try{
       const seq=++current.inputSeq;
+      minimumFrame.current=current.frameSeq;
       const command=await sealRemote(current.key,current.context,'input',seq,{...action,frameId:frame.frameId,tabId:frame.tabId,geometry:frame.geometry});
       if(endpoint.current!==current)return;
       sentAt.current=Date.now();setCommandSeq(seq);
@@ -132,11 +157,104 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     }catch(cause){if(endpoint.current===current){setUncertain(true);setActionError(cause instanceof Error?cause.message:'Input was not confirmed. Reconnect and inspect before retrying.');}}
     finally{if(endpoint.current===current){inputLock.current=false;if(mounted.current)setPending(false);}}
   }
+  function enqueue(action:BufferedInput) {
+    if(!relay.manual||!fresh||uncertain||!frame)return;
+    const last=queue.current.at(-1);
+    if(last?.tabId===frame.tabId&&last.url===frame.geometry.url&&last.action.type==='type'&&action.type==='type'
+      &&last.action.text.length+action.text.length<=4000) {
+      last.action.text+=action.text;
+    } else if(last?.tabId===frame.tabId&&last.url===frame.geometry.url&&last.action.type==='scroll'&&action.type==='scroll') {
+      last.action={...action,x:clampWheel(last.action.x+action.x),y:clampWheel(last.action.y+action.y)};
+    } else if(queue.current.length<24) {
+      queue.current.push({tabId:frame.tabId,url:frame.geometry.url,action});
+    } else {
+      setActionError('Input is arriving faster than the VM can apply it. Wait for the browser to catch up.');
+      return;
+    }
+    updateQueue(value=>value+1);
+  }
+  const drainQueue=useEffectEvent(()=>{
+    if(!relay.manual||uncertain){queue.current=[];return;}
+    if(!canInput||!frame||inputLock.current)return;
+    const next=queue.current.shift();
+    if(!next)return;
+    if(next.tabId!==frame.tabId||next.url!==frame.geometry.url){
+      queue.current=[];setActionError('The VM page changed. Pending keyboard and mouse input was cleared.');return;
+    }
+    void input(next.action);
+  });
+  useEffect(()=>{drainQueue();},[canInput,frame,queueVersion,relay.manual,uncertain]);
+  const wheel=useEffectEvent((event:WheelEvent)=>{
+    const image=imageRef.current;
+    if(!props.fullPage||!image||!frame||!fresh||!relay.manual||event.ctrlKey||event.metaKey)return;
+    event.preventDefault();
+    const scale=event.deltaMode===1?24:event.deltaMode===2?frame.geometry.height:1;
+    enqueue({type:'scroll',x:clampWheel(event.deltaX*scale),y:clampWheel(event.deltaY*scale),at:browserPoint(frame,image,event.clientX,event.clientY)});
+  });
+  const hasFrame=Boolean(frame);
+  useEffect(()=>{
+    const image=imageRef.current;
+    if(!props.fullPage||!image)return;
+    const onWheel=(event:WheelEvent)=>wheel(event);
+    image.addEventListener('wheel',onWheel,{passive:false});
+    return()=>image.removeEventListener('wheel',onWheel);
+  },[props.fullPage,hasFrame]);
+  function navigate() {
+    const raw=address?.trim();
+    if(!raw||!canInput||queue.current.length)return;
+    const url=/^[a-z][a-z\d+.-]*:/i.test(raw)?raw:`https://${raw}`;
+    if(url.length>4000||!safeRemoteUrl(url)){setActionError('Enter a public HTTPS address without credentials or a custom port.');return;}
+    setAddress(null);
+    void input({type:'navigate',url});
+  }
   async function minimize() {
     if((relay.reserved||relay.manual)&&!await control('release'))return;
     props.onFloat?.();
   }
   const button='inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-40';
+  const tool='grid size-10 shrink-0 place-items-center rounded-md text-slate-700 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-35';
+  const popOutHref=frame?.tabId?`/course-browser?tab=${encodeURIComponent(frame.tabId)}`:'/course-browser';
+  if(props.fullPage) return <section aria-label="Course browser" className="flex h-full min-h-0 flex-col">
+    <header className="shrink-0 border-b border-slate-400 bg-slate-100 px-2 py-2 sm:px-4">
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <div aria-label="Browser navigation" className="flex">
+          <button type="button" aria-label="Back" title="Back" disabled={!canInput} onClick={()=>void input({type:'back'})} className={tool}><ArrowLeft className="size-4"/></button>
+          <button type="button" aria-label="Forward" title="Forward" disabled={!canInput} onClick={()=>void input({type:'forward'})} className={tool}><ArrowRight className="size-4"/></button>
+          <button type="button" aria-label="Stop loading" title="Stop loading" disabled={!canInput} onClick={()=>void input({type:'stop'})} className={tool}><Square className="size-3.5"/></button>
+          <button type="button" aria-label="Refresh" title="Refresh" disabled={!canInput} onClick={()=>void input({type:'reload'})} className={tool}><RefreshCw className="size-4"/></button>
+        </div>
+        <form className="order-last flex min-w-0 flex-[1_0_100%] rounded-md border border-slate-300 bg-white sm:order-none sm:flex-1" onSubmit={event=>{event.preventDefault();navigate();}}>
+          <input aria-label="VM address" value={address??frame?.geometry.url??''} onChange={event=>setAddress(event.target.value)} onKeyDown={event=>{if(event.key==='Escape')setAddress(null);}} readOnly={!relay.manual} maxLength={4000} spellCheck={false} autoComplete="off" className="min-h-10 min-w-0 flex-1 rounded-l-md px-3 font-mono text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-cyan-700"/>
+          <button type="submit" aria-label="Go to address" title="Go to address" disabled={!canInput||!address?.trim()} className={tool}><ArrowRight className="size-4"/></button>
+        </form>
+        <button ref={controlRef} type="button" disabled={pending||(!relay.reserved&&(!fresh||relay.controlBlocked===true))} onClick={()=>void control(relay.reserved?'release':'control')} className={button}>
+          <Hand className="size-4" aria-hidden="true"/>{relay.reserved?'Release control':'Take control'}
+        </button>
+        <button type="button" aria-label="Reconnect viewer" title="Reconnect viewer" onClick={()=>setReconnect(value=>value+1)} className={tool}><RefreshCw className="size-4"/></button>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-slate-700">
+        {frame&&<label className="flex max-w-full items-center gap-2 font-semibold">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-8 min-w-0 max-w-[min(440px,65vw)] truncate rounded border border-slate-300 bg-white px-2 font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>}
+        <p role="status">{error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.manual?'Click the page to type. Shift+Escape returns to the toolbar.':relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
+      </div>
+    </header>
+    <div className="relative min-h-0 flex-1 overflow-hidden bg-slate-950 focus-within:ring-2 focus-within:ring-inset focus-within:ring-cyan-400">
+      {frame?<img ref={imageRef} src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live view of the VM browser" draggable={false}
+        className={`absolute inset-0 m-auto max-h-full max-w-full select-none ${relay.manual?'cursor-default':''}`}
+        onClick={event=>{if(canInput&&!queue.current.length){keyboardRef.current?.focus({preventScroll:true});void input({type:'tap',...browserPoint(frame,event.currentTarget,event.clientX,event.clientY)});}}}/>
+        :<p className="p-6 text-sm text-white">Waiting for a live browser image.</p>}
+      <textarea ref={keyboardRef} aria-label="Type into the VM browser" className="sr-only" disabled={!relay.manual} autoComplete="off" spellCheck={false}
+        onKeyDown={event=>{
+          if(event.key==='Escape'&&event.shiftKey){event.preventDefault();controlRef.current?.focus();return;}
+          if(event.nativeEvent.isComposing||event.metaKey||event.altKey)return;
+          const selectAll=event.ctrlKey&&event.key.toLowerCase()==='a';
+          if(event.ctrlKey&&!selectAll)return;
+          const key=selectAll?'Control+A':event.shiftKey&&event.key==='Tab'?'Shift+Tab':event.key;
+          if((REMOTE_KEYS as readonly string[]).includes(key)){event.preventDefault();enqueue({type:'key',key});}
+        }}
+        onCompositionEnd={event=>{if(event.currentTarget.value)enqueue({type:'type',text:event.currentTarget.value.slice(0,4000)});event.currentTarget.value='';}}
+        onChange={event=>{if((event.nativeEvent as InputEvent).isComposing)return;const text=event.currentTarget.value;if(text)enqueue({type:'type',text:text.slice(0,4000)});event.currentTarget.value='';}}/>
+    </div>
+  </section>;
   return <section aria-labelledby="remote-browser-heading" className={props.floating?'fixed bottom-4 right-3 z-40 w-[min(340px,calc(100vw-24px))] overflow-hidden rounded-xl border border-slate-500 bg-white shadow-lg':'min-w-0 overflow-hidden rounded-xl border border-slate-300 bg-white'}>
     {props.floating?<><header className="flex items-center justify-between px-3 py-1"><h2 id="remote-browser-heading" className="text-sm font-semibold">Live course browser</h2><div className="flex"><button type="button" aria-label="Expand browser preview" onClick={props.onExpand} className="grid min-h-11 min-w-11 place-items-center"><Maximize2 className="size-4"/></button><button type="button" aria-label="Close browser preview" onClick={props.onClose} className="grid min-h-11 min-w-11 place-items-center"><X className="size-4"/></button></div></header>{frame?<button type="button" onClick={props.onExpand} aria-label="Open full browser view" className="block w-full bg-slate-950"><img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live course browser preview" className="mx-auto max-h-[32vh] w-auto max-w-full"/></button>:<p className="p-3 text-sm">{error||'Connecting to the course browser…'}</p>}<p role="status" className="px-3 py-2 text-xs text-slate-600">{!visible?'Preview paused while this app is in the background.':!fresh?'Waiting for a fresh image…':'View only · tap to expand'}</p></>:<>
     <header className="space-y-3 p-4 sm:p-6">
@@ -147,6 +265,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
           :<button type="button" disabled={!fresh||pending||relay.controlBlocked===true} onClick={()=>void control('control')} className={button}><Hand className="size-4" aria-hidden="true"/>Take control</button>}
         <button type="button" onClick={()=>setReconnect(value=>value+1)} className={button}><RefreshCw className="size-4" aria-hidden="true"/>Reconnect</button>
         {props.onFloat?<button type="button" disabled={pending} onClick={()=>void minimize()} className={button}><Minimize2 className="size-4" aria-hidden="true"/>Float preview</button>:null}
+        {props.canPopOut?<a href={popOutHref} target="_blank" rel="noopener noreferrer" className={button}><ExternalLink className="size-4" aria-hidden="true"/>Open in new tab</a>:null}
       </div>
       {relay.controlBlocked?<p role="status" className="text-sm text-slate-700">Waiting for the helper to release previous control, or another device has control.</p>:null}
       {actionError?<p role="alert" className="text-sm text-rose-800">{actionError}</p>:null}

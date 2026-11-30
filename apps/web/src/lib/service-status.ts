@@ -40,7 +40,7 @@ export function serviceIndicators(input: {
   const { snapshot, now, failed, offline } = input;
   const base = [
     { id: 'website', label: 'Website', href: '/', detail: 'Vitriol website and status service.' },
-    { id: 'helper', label: 'Helper', href: '/helper', detail: 'The Windows helper on your PC.' },
+    { id: 'helper', label: 'Helper', href: '/helper', detail: 'The paired helper that runs your course browser.' },
     { id: 'browser', label: 'Browser', href: '/', detail: 'The browser connection last checked by the helper.' },
     { id: 'assistant', label: 'Assistant', href: '/settings', detail: 'Assistant configuration; provider availability is checked when a task runs.' },
   ];

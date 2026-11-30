@@ -1,11 +1,11 @@
 /** Browser-safe, bounded remote protocol. Private keys and plaintext never enter the relay. */
 export const REMOTE_VERSION = 1;
 export const REMOTE_HELPER_MIN_VERSION = '1.0.48';
-export function supportsRemoteHelper(version: string | undefined): boolean {
+export function supportsRemoteHelper(version: string | undefined, minimumPatch = 48): boolean {
   const match=/^(\d+)\.(\d+)\.(\d+)$/.exec(version||'');
   if(!match)return false;
   const major=Number(match[1]),minor=Number(match[2]),patch=Number(match[3]);
-  return major>1 || (major===1 && (minor>0 || patch>=48));
+  return major>1 || (major===1 && (minor>0 || patch>=minimumPatch));
 }
 export const REMOTE_LEASE_MS = 15_000;
 export const REMOTE_FRAME_MS = 10_000;
@@ -20,9 +20,9 @@ export type RemoteFrame = {
   capturedAt: number; manual: boolean; message?: string;
 };
 export type RemoteAction =
-  | { type: 'back' | 'forward' | 'reload' }
+  | { type: 'back' | 'forward' | 'reload' | 'stop' }
   | { type: 'tap'; x: number; y: number }
-  | { type: 'scroll'; x: number; y: number }
+  | { type: 'scroll'; x: number; y: number; at?: {x:number;y:number} }
   | { type: 'type'; text: string }
   | { type: 'key'; key: string }
   | { type: 'select-tab'; targetId: string }
@@ -101,17 +101,19 @@ export function assertRemoteInput(value: unknown): asserts value is RemoteInput 
     || !Number.isFinite(v.geometry.dpr) || !Number.isFinite(v.geometry.scrollX) || !Number.isFinite(v.geometry.scrollY)
     || typeof v.geometry.url !== 'string' || v.geometry.url.length > 20_000) throw new Error('Invalid remote geometry');
   switch (v.type) {
-    case 'back': case 'forward': case 'reload': break;
+    case 'back': case 'forward': case 'reload': case 'stop': break;
     case 'tap':
       if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || v.x < 0 || v.y < 0 || v.x >= v.geometry.width || v.y >= v.geometry.height) throw new Error('Tap is outside the viewport');
       break;
     case 'scroll':
       if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || Math.abs(v.x) > 2000 || Math.abs(v.y) > 2000) throw new Error('Invalid remote scroll');
+      if (v.at !== undefined && (!v.at || !Number.isFinite(v.at.x) || !Number.isFinite(v.at.y)
+        || v.at.x < 0 || v.at.y < 0 || v.at.x >= v.geometry.width || v.at.y >= v.geometry.height)) throw new Error('Scroll origin is outside the viewport');
       break;
     case 'type': if (typeof v.text !== 'string' || v.text.length > 4000) throw new Error('Remote text is too long'); break;
     case 'key': if (!(REMOTE_KEYS as readonly string[]).includes(v.key)) throw new Error('Unsupported remote key'); break;
     case 'select-tab': if (typeof v.targetId !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(v.targetId)) throw new Error('Invalid remote tab'); break;
-    case 'navigate': if (!safeRemoteUrl(v.url)) throw new Error('Use a public HTTPS address without credentials or a custom port'); break;
+    case 'navigate': if (typeof v.url !== 'string' || v.url.length > 4000 || !safeRemoteUrl(v.url)) throw new Error('Use a public HTTPS address without credentials or a custom port'); break;
     default: throw new Error('Unsupported remote input');
   }
 }

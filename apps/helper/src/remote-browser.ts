@@ -79,8 +79,17 @@ export class RemoteBrowser {
       case 'back':await page.goBack({waitUntil:'commit',timeout:5000});break;
       case 'forward':await page.goForward({waitUntil:'commit',timeout:5000});break;
       case 'reload':await page.reload({waitUntil:'commit',timeout:5000});break;
+      case 'stop':{
+        const session = await page.context().newCDPSession(page);
+        try {if (authorized()) await session.send('Page.stopLoading');}
+        finally {await session.detach();}
+        break;
+      }
       case 'tap':await page.mouse.click(input.x,input.y);break;
-      case 'scroll':await page.mouse.move(input.geometry.width/2,input.geometry.height/2);await page.mouse.wheel(input.x,input.y);break;
+      case 'scroll':
+        await page.mouse.move(input.at?.x ?? input.geometry.width/2,input.at?.y ?? input.geometry.height/2);
+        if (authorized()) await page.mouse.wheel(input.x,input.y);
+        break;
       case 'type':await page.keyboard.insertText(input.text);break;
       case 'key':await page.keyboard.press(input.key);break;
       case 'select-tab':{
@@ -90,7 +99,7 @@ export class RemoteBrowser {
         this.selected=input.targetId;
         break;
       }
-      case 'navigate':await page.goto(input.url,{waitUntil:'domcontentloaded',timeout:5000});break;
+      case 'navigate':await page.goto(input.url,{waitUntil:'commit',timeout:5000});break;
     }
     this.frames.clear();
   }
