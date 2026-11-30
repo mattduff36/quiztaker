@@ -20,13 +20,18 @@ test('learn quiz argv accepts a tab index and dry run only', () => {
 
 test('local learner guard refuses submit labels and unknown actions', () => {
   const snapshot = {
-    buttons: [{ id: 'b1', name: 'Next' }, { id: 'b2', name: 'Finish' }],
+    url: 'https://academy.netgear.com/course/view.php?id=10',
+    buttons: [{ id: 'b1', name: 'Next' }, { id: 'b2', name: 'Finish' }, { id: 'b3', name: 'Module 1 Quiz', kind: 'content' }],
     choices: [{ id: 'c1', name: 'Answer' }],
+    tabs: [{ id: 't1', name: 'Training', url: 'https://academy.netgear.com/mod/quiz/view.php?id=35' }],
   };
   assert.equal(localActionAllowed({ action: 'click', targetId: 'b1' }, snapshot), true);
   assert.equal(localActionAllowed({ action: 'click', targetId: 'b2' }, snapshot), false);
   assert.equal(localActionAllowed({ action: 'exit' }, snapshot), false);
-  assert.equal(localActionAllowed({ action: 'answer-select', targetId: 'c1' }, snapshot), true);
+  assert.equal(localActionAllowed({ action: 'answer-select', targetId: 'c1' }, snapshot), false);
+  assert.equal(localActionAllowed({ action: 'answer-select', targetId: 'c1' }, snapshot, 'quiz'), true);
+  assert.equal(localActionAllowed({ action: 'click', targetId: 'b3' }, snapshot), false);
+  assert.equal(localActionAllowed({ action: 'select-tab', targetId: 't1' }, snapshot), false);
   assert.equal(localActionAllowed({ action: 'click', targetId: 'b1' }, {
     buttons: [{ id: 'b1', name: 'Save progress' }],
     choices: [],

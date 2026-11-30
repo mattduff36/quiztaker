@@ -37,7 +37,7 @@ actual assessment before adding or claiming support for its question types.
 1. Use a Codex chat attached to this repository on the Windows PC that runs
    Vitriol Helper. In that chat, run `node scripts/vitriol-coordinate.mjs connect`
    to give the chat a four-hour connection to the helper.
-2. In Operations, select the course tab and choose **Co-ordinate with ChatGPT**.
+2. In Operations, select the course tab and choose **Co-ordinate with Codex**.
    The helper asks the connected chat at the start and when it needs guidance.
    Ordinary course actions continue through the existing learner. This requires
    Vitriol Helper v1.0.32 or later.

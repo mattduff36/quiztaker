@@ -3,6 +3,22 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {createRemoteKeys,deriveRemoteKey,sealRemote,openRemote,type RemoteAction,type RemoteInput} from '@quiztaker/core/remote';
 import {RemoteBrowser} from '../src/remote-browser.js';
+
+test('the address bar acknowledges a browser download without leaving the course',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try{
+    const context=await browser.newContext({acceptDownloads:true});
+    await context.route('https://course.invalid/**',route=>route.request().url().endsWith('/guidebook')
+      ? route.fulfill({headers:{'content-disposition':'attachment; filename="guidebook.txt"'},body:'Course material'})
+      : route.fulfill({contentType:'text/html',body:'<title>Course fixture</title>'}));
+    const page=await context.newPage();
+    await page.goto('https://course.invalid/lesson');
+    const adapter=new RemoteBrowser('http://127.0.0.1:1',browser);
+    const {frameId,tabId,geometry}=await adapter.frame(true);
+    assert.equal(await adapter.input({type:'navigate',url:'https://course.invalid/guidebook',frameId,tabId,geometry},()=>true),'download-started');
+    assert.equal(page.url(),'https://course.invalid/lesson');
+  }finally{await browser.close();}
+});
 test('encrypted isolated helper-browser roundtrip uses existing tabs with stable geometry; replay/stale/wrong tab rejected',async()=>{
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try{

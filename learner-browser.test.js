@@ -614,6 +614,12 @@ test('stale observed target cannot be clicked after its label changes', async ()
     const view = await readSnapshot(page);
     await page.locator('button').evaluate(el => el.textContent = 'Delete account');
     await assert.rejects(applyAction(page, {action:'click',targetId:view.snapshot.buttons[0].id}, view.snapshot, view.handles), /changed/);
+    await page.setContent('<a href="https://academy.netgear.com/mod/url/view.php?id=36">Module lesson</a>');
+    const lesson = await readSnapshot(page);
+    assert.ok(lesson.snapshot.buttons.some(control=>control.name==='Module lesson'));
+    await page.getByRole('link').evaluate(el => el.href='https://academy.netgear.com/mod/quiz/view.php?id=36');
+    await assert.rejects(applyAction(page, {action:'click',targetId:lesson.snapshot.buttons[0].id}, lesson.snapshot, lesson.handles), /cannot open an assessment/);
+    assert.deepEqual((await readSnapshot(page)).snapshot.buttons,[]);
   } finally { await browser.close(); }
 });
 
@@ -628,6 +634,7 @@ test('observed existing course tabs can be selected and revisited; unrelated ori
     const lesson = await context.newPage(); await lesson.goto('https://course.invalid/lms/scorm/clientLMS/LMS3.aspx?lesson=paper');
     const observed = await readSnapshot(course,'quiz');
     assert.equal(observed.snapshot.tabs.length,2);
+    assert.ok((await readSnapshot(course,'read')).snapshot.tabs.every(tab=>!tab.url.endsWith('/quiz')));
     assert.equal(observed.snapshot.tabs[0].name,'Paper assessment');
     const action = {action:'select-tab',targetId:observed.snapshot.tabs[0].id};
     assert.equal(await applyAction(course,action,observed.snapshot,observed.handles,'quiz'),quiz);

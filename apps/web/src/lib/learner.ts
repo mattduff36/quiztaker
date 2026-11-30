@@ -285,7 +285,7 @@ function learnerPageAddress(value: string | undefined): string {
 
 export function learnerSystemPrompt(policy: LearnerPolicy = { mode: 'read' }): string {
   if (policy.mode === 'read') {
-    return LEARNER_SYSTEM_PROMPT + ' Selected intent: Read course material. Collect all relevant pages and opened panels before pausing with a summary. Do not submit an assessment or use SCORM completion shortcuts.';
+    return LEARNER_SYSTEM_PROMPT + ' Selected intent: Read course material. Collect all relevant lesson pages and opened panels before pausing with a summary. Skip all quizzes and assessments, including links and inline answer controls.';
   }
   const intent = policy.intent
     ? ' Selected intent: Read material and pass assessment questions. Read and retain the relevant lessons and panels before opening the final assessment. Answer observed inline questions when they appear, then continue reading. When the related assessment is reachable, continue directly into it instead of pausing for a new goal. If the assessment is already open, use the retained material to answer.'

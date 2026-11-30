@@ -1,8 +1,26 @@
 # Future development
 
-The two items below shipped in helper/site1.0.21 on 3 November 2026.
-They are no longer pending. Propose each newly discovered
-idea to the owner and record their decision before implementing it.
+Propose each newly discovered idea to the owner and record their decision before implementing it.
+
+## NETGEAR test batch, 30 November 2026
+
+- VM browser input is slow. Measure click, typing and scroll delay from
+  Chrome to the VM and back. Compare input prioritisation, acknowledged
+  commands independent of screenshots and redundant frame reduction with
+  an authenticated WebSocket relay. Evaluate WebRTC if screenshots still
+  dominate latency. Preserve encryption, exclusive manual control,
+  stale-target checks and outbound-only VM access.
+- Reading-only guard: NETGEAR publishes lessons and assessments in the same
+  module list. Prevent read mode from opening quiz routes, selecting
+  assessment tabs or entering answers, even if a lesson is nearby.
+- Tab refresh: a frozen Chromium renderer can stall Playwright attachment
+  and leave Operations without a tab list. Fall back to the managed
+  Chromium target inventory while retaining the exact target ID.
+- Downloads: the NETGEAR guidebook reached the VM Downloads directory, but
+  the viewer reported the action as unconfirmed. A navigation that starts
+  a browser download should acknowledge the download starting.
+
+## Shipped in helper/site 1.0.21 on 3 November 2026
 
 ## Course coverage checklist
 

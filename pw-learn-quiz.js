@@ -64,6 +64,8 @@ const MAX_STEPS = 80;
 const SUBMIT_LABEL = /\b(submit|finish|end test|end quiz|grade)\b/i;
 const UNSAFE_LABEL = /\b(log\s*out|sign\s*out|sign\s*in|log\s*in|password|account|payment|purchase|buy|delete|remove|unsubscribe|exit|close browser)\b/i;
 const ASSESSMENT_START_LABEL = /\b(?:(?:start|begin|launch|take|attempt)(?:\s+the)?\s+(?:test|quiz|exam|assessment)|retake|retry)\b/i;
+const ASSESSMENT_LINK_LABEL = /\b(?:quiz|assessment|exam|knowledge check)\b|\b(?:module\s+\d+|final|practice)\s+test\b/i;
+const ASSESSMENT_PATH = /\/(?:quiz(?:zes)?|assessments?|exams?)(?:[/.]|$)/i;
 const NAVIGATION_LABEL = /^(next(?: page| slide)?|continue|back|previous(?: page| slide)?|ok|close|start(?: course| module)?|begin|launch(?: course| module)?|resume|menu|home|contents)$/i;
 const OPEN_TOPIC_LABEL = /^Open topic: .{1,140}$/;
 const COURSE_INTERACTION_LABEL = /^Course interaction: \d+_\d+_click_?\d+$/;
@@ -210,14 +212,20 @@ function localActionAllowed(action, snapshot, mode = 'read') {
   if (action.action === 'select-tab') {
     const target = snapshot.tabs?.find(tab => tab.id === action.targetId);
     if (!target || !/^t\d{1,3}$/.test(action.targetId) || UNSAFE_LABEL.test(target.name)) return false;
-    try { const current = new URL(snapshot.url); return /^https?:$/.test(current.protocol) && new URL(target.url).origin === current.origin; } catch { return false; }
+    try {
+      const current = new URL(snapshot.url);
+      const destination = new URL(target.url);
+      return /^https?:$/.test(current.protocol) && destination.origin === current.origin
+        && (mode === 'quiz' || (!ASSESSMENT_LINK_LABEL.test(target.name) && !ASSESSMENT_PATH.test(destination.pathname)));
+    } catch { return false; }
   }
   if (action.action === 'click' || action.action === 'answer-select') {
     const pool = action.action === 'click' ? snapshot.buttons : snapshot.choices;
     const target = (pool || []).find((item) => item.id === action.targetId);
     if (!target) return false;
-    if (action.action === 'answer-select' && target.checked === true) return false;
+    if (action.action === 'answer-select' && (mode !== 'quiz' || target.checked === true)) return false;
     if (action.action === 'click') {
+      if (mode !== 'quiz' && ASSESSMENT_LINK_LABEL.test(target.name)) return false;
       if (mode === 'quiz' && recognizeQuizResult(snapshot)) return false;
       if (/^m\d+$/.test(target.id) && target.kind === 'quiz-navigation') return mode === 'quiz';
       if (!COURSE_PLAYER_LABEL.test(target.name) && (UNSAFE_LABEL.test(target.name) || COURSE_EXIT_LABEL.test(target.name))) return false;
@@ -654,7 +662,7 @@ async function readControls(page, role, prefix, navigationOnly, mode = 'read') {
           const target = (direct || options)?.[2];
           if (target && !/login|logout|signout|signin|password|account|payment|purchase|checkout|delete|remove|unsubscribe/i.test(target)) return {safe:true,postback:true};
         }
-        return {safe:!['javascript:','mailto:','tel:','data:'].includes(el.protocol.toLowerCase()) && !/\b(logout|signout|delete|purchase|checkout|account|login)\b/i.test(href),postback:false};
+        return {safe:!['javascript:','mailto:','tel:','data:'].includes(el.protocol.toLowerCase()) && !/\b(logout|signout|delete|purchase|checkout|account|login)\b/i.test(href),postback:false,pathname:el.pathname};
       }).catch(() => ({safe:false,postback:false}));
       if (!link.safe) {
         if (/^(?:launch|start|continue)(?: course| module)?$/i.test(name) && unavailable.length < 8) unavailable.push(`${name}: link format is not supported safely; open it manually, then resume.`);
@@ -664,7 +672,8 @@ async function readControls(page, role, prefix, navigationOnly, mode = 'read') {
       // Form/postback navigation can consume assessment state; it is quiz-only
       // even when labelled Next rather than a final Submit control.
       kind = SUBMIT_LABEL.test(name) ? 'submission' : submits || link.postback || ASSESSMENT_START_LABEL.test(name) || /^(save|return later|summary)\b/i.test(name) ? 'quiz-navigation' : 'content';
-      if (mode !== 'quiz' && (kind === 'submission' || kind === 'quiz-navigation')) continue;
+      if (mode !== 'quiz' && (kind === 'submission' || kind === 'quiz-navigation'
+        || ASSESSMENT_LINK_LABEL.test(name) || ASSESSMENT_PATH.test(link.pathname || ''))) continue;
     }
     const id = role === 'answer' ? stableId : `${prefix}${allListed.length + 1}`;
     handles.set(id, handle);
@@ -948,6 +957,7 @@ async function readSnapshot(page, mode = 'read') {
       const name = (await candidate.title()).slice(0,160);
       if (UNSAFE_LABEL.test(name) || /\b(logout|login|account|checkout|delete)\b/i.test(candidate.url())) continue;
       const path = new URL(candidate.url()).pathname;
+      if (mode !== 'quiz' && (ASSESSMENT_LINK_LABEL.test(name) || ASSESSMENT_PATH.test(path))) continue;
       if (!/course|lesson|module|quiz|assessment|curriculum|training|paper|learning/i.test(`${name} ${path}`)
         && !/\/(?:lms|scorm|evaluation)(?:\/|$)/i.test(path)) continue;
       const id = `t${tabs.length + 1}`;
@@ -1244,6 +1254,9 @@ async function applyAction(page, action, snapshot, handles, mode = 'read') {
     return;
   }
   if (!await handle.isVisible() || !await handle.isEnabled() || (await (action.action === 'answer-select' ? answerName(handle) : controlName(handle))) !== target?.name) throw new Error('Learner target changed');
+  if (mode !== 'quiz' && ASSESSMENT_PATH.test(await handle.evaluate(el => el.closest('a[href]')?.pathname || ''))) {
+    throw new CourseControlBlocked('Reading mode cannot open an assessment link');
+  }
   const point = await handle.evaluate(storylineGraphic);
   if (point) {
     await clickStorylineControl(page, handle, point, action.action === 'answer-select');
@@ -1345,6 +1358,10 @@ async function main() {
     let page = process.env.VITRIOL_CDP_TARGET_ID ? await selectBrowserPage(pages,options.tabIdx)
       : selectedAddress ? matching.length===1 ? matching[0] : null : pages[options.tabIdx];
     if (!page) throw new Error('Tab index is not open');
+    if (mode === 'read' && ASSESSMENT_PATH.test(new URL(page.url()).pathname)) {
+      finish(false, 'reading-mode-requires-a-lesson');
+      return;
+    }
     if (options.dryRun) {
       const { snapshot } = await readSnapshot(page, mode);
       console.log(`Dry run: quiz-learn observed "${snapshot.title || 'untitled'}"`);
@@ -1432,6 +1449,10 @@ async function main() {
         if (await verifyCourse()) return;
         if (landing && !landing.isClosed()) {page=landing;continue;}
         throw Error('The course player closed before its result could be verified');
+      }
+      if (mode === 'read' && ASSESSMENT_PATH.test(new URL(page.url()).pathname)) {
+        finish(false, 'reading-mode-requires-a-lesson');
+        return;
       }
       if (await finalizeCurrentStoryline()) return;
       const playback = await readBrainshark(page);

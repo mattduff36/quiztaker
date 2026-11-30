@@ -68,7 +68,7 @@ export class RemoteBrowser {
     for(const [id,old] of this.frames)if(Date.now()-old.capturedAt>FRAME_REFERENCE_MS || this.frames.size>FRAME_REFERENCE_LIMIT)this.frames.delete(id);
     return frame;
   }
-  async input(input:RemoteInput, authorized:()=>boolean,viewOnly=false):Promise<void> {
+  async input(input:RemoteInput, authorized:()=>boolean,viewOnly=false):Promise<'download-started'|void> {
     assertRemoteInput(input);
     if(viewOnly&&input.type!=='select-tab')throw new Error('View-only access only permits choosing a capture tab');
     const frame=this.frames.get(input.frameId);
@@ -164,7 +164,28 @@ export class RemoteBrowser {
         this.selected=input.targetId;
         break;
       }
-      case 'navigate':await page.goto(input.url,{waitUntil:'commit',timeout:5000});break;
+      case 'navigate':{
+        // Chromium reports download navigation as aborted even when the
+        // browser accepted it. Confirm the download event for this action.
+        let confirmDownload:(started:boolean)=>void=()=>{};
+        const download=new Promise<boolean>(resolve=>{confirmDownload=resolve;});
+        const onDownload=()=>confirmDownload(true);
+        page.on('download',onDownload);
+        let timer:ReturnType<typeof setTimeout>|undefined;
+        try {
+          await page.goto(input.url,{waitUntil:'commit',timeout:5000});
+        } catch(error) {
+          if(!(error instanceof Error) || !/ERR_ABORTED|download is starting/i.test(error.message))throw error;
+          timer=setTimeout(()=>confirmDownload(false),500);
+          if(!await download)throw error;
+          this.frames.clear();
+          return 'download-started';
+        } finally {
+          clearTimeout(timer);
+          page.off('download',onDownload);
+        }
+        break;
+      }
     }
     this.frames.clear();
   }

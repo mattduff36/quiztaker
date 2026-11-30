@@ -60,9 +60,11 @@ export class RemoteBroker {
             if(viewOnly&&manual&&!session.manual)throw new Error('Another viewer has manual control');
             const deadline=Math.min(session.command.expiresAt,viewOnly?Infinity:session.leaseUntil-1000,Date.now()+5000);
             this.inputActive=true;
-            try {await this.browser.input(command,()=>!this.stopped&&Date.now()<deadline&&(viewOnly||(session.manual&&this.reserved&&this.idle())),viewOnly);}
+            try {
+              const outcome=await this.browser.input(command,()=>!this.stopped&&Date.now()<deadline&&(viewOnly||(session.manual&&this.reserved&&this.idle())),viewOnly);
+              endpoint.status=outcome==='download-started'?'Download started on the VM.':fitting?'Viewport fitted':'Input applied';
+            }
             finally {this.inputActive=false;}
-            endpoint.status=fitting?'Viewport fitted':'Input applied';
           }catch {endpoint.status=fitting?'Viewport resize was not confirmed.':'Action not confirmed. Inspect the latest page before trying again.';}
           endpoint.ack=Math.max(endpoint.ack,session.command.seq);
         }
@@ -80,7 +82,7 @@ export class RemoteBroker {
       this.updates=[];
       if(this.now()>=this.reservationUntil)await this.browser.resetViewport().catch(()=>{});
     }finally{
-      if(!this.stopped)this.timer=setTimeout(()=>void this.tick(),this.endpoints.size?700:2000);
+      if(!this.stopped)this.timer=setTimeout(()=>void this.tick(),this.blocksAutomation?250:this.endpoints.size?700:2000);
     }
   }
 }
