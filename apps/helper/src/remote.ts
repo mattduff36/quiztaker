@@ -4,6 +4,7 @@ export type RemoteExchange={sessions:Array<{sessionId:string;clientId:string;vie
 type Update={sessionId:string;publicKey:string;frame?:SealedRemote;ack?:number;status?:string};
 export type RemoteExchangeInput={idle:boolean;updates:Update[]};
 type Endpoint={context:RemoteContext;publicKey:string;key:CryptoKey;frameSeq:number;inputSeq:number;ack:number;status:string};
+type RemoteWatch = (onWake: () => void, signal: AbortSignal) => Promise<void>;
 
 /** Independent bounded poller: never blocks heartbeat, job polling, or history sync. */
 export class RemoteBroker {
@@ -17,13 +18,32 @@ export class RemoteBroker {
   private announced=false;
   private controllerSession:string|undefined;
   private updates:Update[]=[];
+  private watch?:RemoteWatch;
+  private watcher?:AbortController;
+  private working=false;
+  private urgent=false;
   constructor(private readonly helperId:string,private readonly exchange:(input:RemoteExchangeInput)=>Promise<RemoteExchange>,
     private readonly idle:()=>boolean,private readonly notice:(message:string)=>void,
     private readonly browser=new RemoteBrowser(`http://127.0.0.1:${Number(process.env.PLAYWRIGHT_CDP_PORT||9222)}`),private readonly now:()=>number=Date.now) {}
   get blocksAutomation():boolean {return (this.reserved&&this.now()<this.reservationUntil)||this.inputActive;}
-  start() {void this.tick();}
-  stop() {this.stopped=true;this.generation++;if(this.timer)clearTimeout(this.timer);this.endpoints.clear();this.browser.clear();void this.browser.resetViewport().catch(()=>{});}
+  start(watch?:RemoteWatch) {this.watch=watch;void this.tick();}
+  stop() {this.stopped=true;this.generation++;if(this.timer)clearTimeout(this.timer);this.watcher?.abort();this.endpoints.clear();this.browser.clear();void this.browser.resetViewport().catch(()=>{});}
+  private wake() {
+    if(this.stopped)return;
+    if(this.working){this.urgent=true;return;}
+    if(this.timer)clearTimeout(this.timer);
+    void this.tick();
+  }
+  private watchWhileViewed(active:boolean) {
+    if(!active){this.watcher?.abort();this.watcher=undefined;return;}
+    if(this.watcher||!this.watch)return;
+    const watcher=new AbortController();
+    this.watcher=watcher;
+    void this.watch(()=>this.wake(),watcher.signal).catch(()=>{});
+  }
   private async tick() {
+    this.working=true;
+    this.urgent=false;
     const generation=this.generation;
     try{
       const result=await this.exchange({idle:this.idle()&&!this.inputActive,updates:this.updates});
@@ -40,6 +60,7 @@ export class RemoteBroker {
       }
       if(manual!==this.announced){this.announced=manual;this.notice(manual?'Manual browser control · Operations viewer':'Manual browser control released');}
       const live=new Set(result.sessions.map(session=>session.sessionId));
+      this.watchWhileViewed(live.size>0);
       for(const id of this.endpoints.keys())if(!live.has(id))this.endpoints.delete(id);
       if(!live.size)this.browser.clear();
       for(const session of result.sessions) {
@@ -67,6 +88,7 @@ export class RemoteBroker {
             finally {this.inputActive=false;}
           }catch {endpoint.status=fitting?'Viewport resize was not confirmed.':'Action not confirmed. Inspect the latest page before trying again.';}
           endpoint.ack=Math.max(endpoint.ack,session.command.seq);
+          this.urgent=true;
         }
         const update:Update={sessionId:session.sessionId,publicKey:endpoint.publicKey,ack:endpoint.ack,status:endpoint.status};
         try {
@@ -82,7 +104,8 @@ export class RemoteBroker {
       this.updates=[];
       if(this.now()>=this.reservationUntil)await this.browser.resetViewport().catch(()=>{});
     }finally{
-      if(!this.stopped)this.timer=setTimeout(()=>void this.tick(),this.blocksAutomation?250:this.endpoints.size?700:2000);
+      this.working=false;
+      if(!this.stopped)this.timer=setTimeout(()=>void this.tick(),this.urgent?0:this.blocksAutomation?250:this.endpoints.size?700:2000);
     }
   }
 }

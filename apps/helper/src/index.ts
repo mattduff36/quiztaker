@@ -88,7 +88,7 @@ async function main(): Promise<void> {
   const remote=new RemoteBroker(config.helperId,input=>client.remoteExchange(input),
     () => !isStopping && (!runningJob || (linuxPilot && runningJob.capability === 'quick-scrape')),
     message => terminal?.activity(message));
-  remote.start();
+  remote.start((onWake, signal) => client.watchRemote(onWake, signal));
   const browserChanges=new BrowserChanges(Number(process.env.PLAYWRIGHT_CDP_PORT||9222));
   const historySync = new LocalHistorySync(
     payload => client.syncHistory(payload),

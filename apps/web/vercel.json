@@ -8,6 +8,14 @@
     }
   },
   "functions": {
+    "src/app/api/helper/remote/route.ts": {
+      "regions": ["lhr1"],
+      "maxDuration": 30
+    },
+    "src/app/api/operations/remote/route.ts": {
+      "regions": ["lhr1"],
+      "maxDuration": 30
+    },
     "src/app/api/**/*.ts": {
       "maxDuration": 30
     }

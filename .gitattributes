@@ -1,3 +1,4 @@
 # Keep the applied migration checksum identical on Windows and Linux.
 database/migrations/0015_preserve_cross_platform_helpers.sql text eol=lf
 database/migrations/0016_codex_coordination.sql text eol=lf
+database/migrations/0017_remote_relay_notifications.sql text eol=lf

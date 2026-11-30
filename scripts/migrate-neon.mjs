@@ -30,12 +30,18 @@ try {
     .sort();
   for (const file of files) {
     const contents = await readFile(join(migrationsDirectory, file), 'utf8');
-    const hash = createHash('sha256').update(contents).digest('hex');
+    const lf = contents.replaceAll('\r\n', '\n');
+    const checksum = source => createHash('sha256').update(source).digest('hex');
+    const hash = checksum(lf);
     const [existing] = await sql`
       select sha256 from quiztaker_schema_migrations where name = ${file}
     `;
     if (existing) {
-      if (existing.sha256 !== hash) throw new Error(`Applied migration changed: ${file}`);
+      // Older migrations were recorded from Windows and Linux checkouts.
+      // Accept line-ending differences while still rejecting SQL edits.
+      if (![hash, checksum(lf.replaceAll('\n', '\r\n'))].includes(existing.sha256)) {
+        throw new Error(`Applied migration changed: ${file}`);
+      }
       console.log(`already applied ${file}`);
       continue;
     }

@@ -6,6 +6,16 @@ Use the original checkout on local `main`. Run the release checks there and
 push `main` to deploy directly to production. Vercel automatic Git deployments
 are enabled for `main` only.
 
+## Persistent VM browser relay
+
+Apply migration 0017 before deploying the website and updating the VM helper.
+The two private relay endpoints run in London near the database. The viewer
+receives encrypted frames and acknowledgements through an HTTPS event stream.
+The helper uses a separate outbound stream for input notifications while a
+viewer is connected. Database notifications contain no commands or images.
+Both endpoints retain polling for reconnection or missed events. Existing
+pairing, manual-control leases and stale-frame validation still govern input.
+
 ## End-of-session reliability 1.0.52 (18 November 2026)
 
 No database migration. Helper 1.0.52 reconciles passive browser metadata with

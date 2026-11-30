@@ -22,7 +22,7 @@ async function prune(sql: SqlQuery, helperId: string, userId: string) {
   await sql(`update remote_sessions set command=null where helper_id=$1 and user_id=$2 and (command->>'expiresAt')::bigint <= extract(epoch from clock_timestamp())*1000`, [helperId,userId]);
 }
 export async function remoteViewer(userId: string, input: {
-  helperId: string; clientId: string; sessionId: string; action: 'open'|'poll'|'close'|'control'|'release'|'input'|'view-tab';
+  helperId: string; clientId: string; sessionId: string; action: 'open'|'poll'|'keepalive'|'close'|'control'|'release'|'input'|'view-tab';
   publicKey?: string; command?: SealedRemote;
 },deps=relayDatabase) {
   // Use the ordinary cancellation path before reserving control. Never call it while holding helpers.
@@ -89,7 +89,7 @@ export async function remoteViewer(userId: string, input: {
         [session.id,userId,JSON.stringify({...input.command,...(input.action==='view-tab'?{viewOnly:true}:{})}),input.command.seq]);
       return {accepted:true};
     }
-    return {sessionId:session.id,helperKey:session.helper_key,frame:session.frame,acknowledgedSeq:Number(session.acknowledged_seq),
+    return {sessionId:session.id,helperKey:session.helper_key,frame:input.action==='keepalive'?null:session.frame,acknowledgedSeq:Number(session.acknowledged_seq),
       manual:mine && session.ready, reserved:mine || input.action==='control',controlBlocked:leaseLive&&!mine,status:session.status};
   });
 }

@@ -4,7 +4,7 @@ import { RefreshCw,Hand,Eye,ArrowDown,ArrowUp,ArrowLeft,ArrowRight,Send,Minimize
 import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,safeRemoteUrl,sameRemoteGeometry,REMOTE_KEYS,REMOTE_VIEWPORT_LIMITS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
 import { readJsonResponse } from '@/lib/operations-readiness';
 import { BrowserPictureInPicture } from './browser-picture-in-picture';
-type Relay={helperKey?:string|null;frame?:SealedRemote|null;manual?:boolean;reserved?:boolean;controlBlocked?:boolean;status?:string;acknowledgedSeq?:number;serverNow?:number};
+type Relay={helperKey?:string|null;frame?:SealedRemote|null;manual?:boolean;reserved?:boolean;controlBlocked?:boolean;status?:string;acknowledgedSeq?:number;serverNow?:number;transport?:'stream'|'poll'};
 type Endpoint={context:RemoteContext;privateKey:CryptoKey;key?:CryptoKey;frameSeq:number;inputSeq:number};
 type BufferedInput = Extract<RemoteAction,{type:'key'|'type'|'scroll'|'scroll-to'}>;
 type QueuedInput = {tabId:string;url:string;width:number;height:number;action:BufferedInput};
@@ -72,17 +72,24 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   useEffect(()=>{
     mounted.current=true;let disposed=false,timer:ReturnType<typeof setTimeout>|undefined;
     let current:Endpoint|undefined;
+    let events:EventSource|undefined;
     let acknowledged=0;
+    let lastEvent=0, lastState=0;
+    let consuming=Promise.resolve();
     const openedAt=Date.now();
     inputLock.current=false;setPending(false);setUncertain(false);selectedTab.current=null;
     queue.current=[];minimumFrame.current=0;resizeAttempt.current={key:'',count:0};pointerStart.current=null;serverClock.current=null;setAddress(null);setScrollDraft(null);
-    async function poll() {
-      if(disposed||!current)return;
-      try{
-        const value=await request(current.context,'poll');
-        if(disposed)return;
-        acknowledged=Number(value.acknowledgedSeq??0);
-        if(!value.helperKey&&Date.now()-openedAt>12_000)throw new Error('No private-browser response from the helper. Connect the compatible helper release, then reconnect.');
+    const streaming=()=>lastEvent>0&&performance.now()-lastEvent<5000;
+    function consume(value:Relay, transport:'stream'|'poll') {
+      const task=consuming.then(async()=>{
+        const stamp=value.serverNow;
+        if(disposed||!current||typeof stamp!=='number'||!Number.isSafeInteger(stamp))return;
+        const currentState=stamp>=lastState;
+        acknowledged=Math.max(acknowledged,Number(value.acknowledgedSeq??0));
+        if(currentState){
+          if(!value.helperKey&&Date.now()-openedAt>12_000)throw new Error('No private-browser response from the helper. Connect the compatible helper release, then reconnect.');
+          serverClock.current={epoch:stamp,receivedAt:performance.now()};
+        }
         if(value.helperKey&&!current.key)current.key=await deriveRemoteKey(current.privateKey,value.helperKey);
         if(value.frame&&current.key&&value.frame.seq>current.frameSeq) {
           const image=await openRemote<RemoteFrame>(current.key,current.context,'frame',value.frame,current.frameSeq,relayNow());
@@ -92,14 +99,25 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
           if(selectedTab.current===image.tabId){onTab.current?.(image.tabId);selectedTab.current=null;}
           else if(!selectedTab.current&&!preferred.current)onTab.current?.(image.tabId);
         }
-        if(disposed)return;
+        if(disposed||!currentState)return;
         if(Number(value.acknowledgedSeq??0)>=current.inputSeq&&value.status?.startsWith('Action not confirmed')){
           selectedTab.current=null;
           if(queue.current.length){queue.current=[];setActionError('The last action was not confirmed. Pending keyboard and mouse input was cleared.');}
         }
-        setRelay(value);setError('');
+        lastState=stamp;
+        setRelay({...value,acknowledgedSeq:acknowledged,transport});setError('');
+      });
+      consuming=task.catch(()=>{});
+      return task;
+    }
+    async function poll() {
+      if(disposed||!current)return;
+      const streamActive=streaming();
+      try{
+        const value=await request(current.context,streamActive?'keepalive':'poll');
+        await consume(value,streamActive?'stream':'poll');
       }catch(cause){if(!disposed&&document.visibilityState!=='hidden'){setRelay(value=>({...value,manual:false}));setError(cause instanceof Error?cause.message:'Browser disconnected. Reconnect to retry.');}}
-      finally{if(!disposed)timer=setTimeout(()=>void poll(),current.inputSeq>acknowledged?300:800);}
+      finally{if(!disposed)timer=setTimeout(()=>void poll(),streaming()?3200:current.inputSeq>acknowledged?300:800);}
     }
     async function open() {
       if(!visible)return;
@@ -111,14 +129,24 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
         endpoint.current=current;
         await request(current.context,'open',{publicKey:keys.publicKey});
         if(disposed){void request(current.context,'close',{},true).catch(()=>{});return;}
+        events=new EventSource(`/api/operations/remote?${new URLSearchParams({...current.context})}`);
+        events.onmessage=event=>{
+          if(disposed)return;
+          try{
+            const value=JSON.parse(event.data) as Relay;
+            lastEvent=performance.now();
+            void consume(value,'stream').catch(()=>{lastEvent=0;});
+          }catch{lastEvent=0;}
+        };
+        events.onerror=()=>{lastEvent=0;};
         void poll();
       }catch(cause){if(!disposed)setError(cause instanceof Error?cause.message:'Private browser could not connect.');}
     }
     void open();
-    const leaving=()=>{if(current)void request(current.context,'close',{},true).catch(()=>{});};
+    const leaving=()=>{events?.close();if(current)void request(current.context,'close',{},true).catch(()=>{});};
     window.addEventListener('pagehide',leaving);
     return()=>{
-      disposed=true;mounted.current=false;clearTimeout(timer);window.removeEventListener('pagehide',leaving);
+      disposed=true;mounted.current=false;clearTimeout(timer);events?.close();window.removeEventListener('pagehide',leaving);
       endpoint.current=null;setText('');
       // A failed close cannot leave control indefinite: both viewer and lease expire in 15s.
       if(current)void request(current.context,'close',{},true).catch(()=>{});
@@ -267,7 +295,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   const button='inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-40';
   const tool='grid size-10 shrink-0 place-items-center rounded-md text-slate-700 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-35';
   const popOutHref=frame?.tabId?`/course-browser?tab=${encodeURIComponent(frame.tabId)}`:'/course-browser';
-  if(props.fullPage) return <section aria-label="Course browser" className="flex h-full min-h-0 flex-col">
+  if(props.fullPage) return <section aria-label="Course browser" data-relay-transport={relay.transport} className="flex h-full min-h-0 flex-col">
     <header className="shrink-0 border-b border-slate-400 bg-slate-100 px-2 py-2 sm:px-4">
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         <div aria-label="Browser navigation" className="flex">

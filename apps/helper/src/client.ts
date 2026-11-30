@@ -1,6 +1,7 @@
 import { capabilityManifest, linuxPilotAllowsCapability, PROTOCOL_VERSION, type JobEnvelope, type JobEventInput } from '@quiztaker/core';
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { HelperConfig } from './config.js';
 import { unprotectSecret } from './config.js';
 import type { HelperUpdateOffer } from './updater.js';
@@ -27,6 +28,35 @@ export class ControlPlaneClient {
   async remoteExchange(input: import('./remote.js').RemoteExchangeInput): Promise<import('./remote.js').RemoteExchange> {
     const response=await this.request('/api/helper/remote',{method:'POST',body:JSON.stringify(input)},10_000);
     return response.json();
+  }
+
+  async watchRemote(onWake: () => void, signal: AbortSignal): Promise<void> {
+    while (!signal.aborted) {
+      let receivedEvent = false;
+      try {
+        const response = await this.request('/api/helper/remote', { signal }, 27_000);
+        if (!response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) break;
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = '';
+        try {
+          while (!signal.aborted) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const lines = (buffer + value).split('\n');
+            buffer = lines.pop() ?? '';
+            if (buffer.length > 1024) break;
+            for (const line of lines) {
+              if (line === 'data: "wake"') { receivedEvent = true; onWake(); }
+            }
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+      } catch {
+        // The ordinary relay exchanges continue while the event stream reconnects.
+      }
+      await delay(receivedEvent ? 450 : 3000, undefined, { signal }).catch(() => {});
+    }
   }
 
   async heartbeat(state: {
@@ -155,7 +185,7 @@ export class ControlPlaneClient {
         'X-Helper-Id': this.config.helperId,
         ...(typeof init.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
       },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
     if(!privateRemote)await this.terminal?.received(method, path, response, Date.now() - started).catch(() => undefined);
     if (!response.ok) {
