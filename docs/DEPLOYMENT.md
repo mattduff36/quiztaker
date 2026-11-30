@@ -390,7 +390,7 @@ Use **Operations → View Browser** to see or control the persistent VM browser.
 **Open in new tab** gives the same browser a full-size viewer with Back,
 Forward, Stop, Refresh and an address field. After taking control, click the
 course image to route keyboard input to the VM. Mouse-wheel scrolling follows
-the pointer. Press Shift+Escape to move keyboard focus back to the toolbar.
+the pointer. Press F2 to move keyboard focus back to the toolbar.
 The full-size viewer requires helper 1.0.55 or later.
 Use **VM helper → Create connection** to copy a short-lived prompt into an
 active Codex chat. The hosted exchange accepts one reply for each pending

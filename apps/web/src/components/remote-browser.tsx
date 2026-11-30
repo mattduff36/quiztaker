@@ -234,7 +234,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-slate-700">
         {frame&&<label className="flex max-w-full items-center gap-2 font-semibold">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-8 min-w-0 max-w-[min(440px,65vw)] truncate rounded border border-slate-300 bg-white px-2 font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>}
-        <p role="status">{error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.manual?'Click the page to type. Shift+Escape returns to the toolbar.':relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
+        <p role="status">{error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.manual?'Click the page to type. F2 returns to the toolbar.':relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
       </div>
     </header>
     <div className="relative min-h-0 flex-1 overflow-hidden bg-slate-950 focus-within:ring-2 focus-within:ring-inset focus-within:ring-cyan-400">
@@ -244,7 +244,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
         :<p className="p-6 text-sm text-white">Waiting for a live browser image.</p>}
       <textarea ref={keyboardRef} aria-label="Type into the VM browser" className="sr-only" disabled={!relay.manual} autoComplete="off" spellCheck={false}
         onKeyDown={event=>{
-          if(event.key==='Escape'&&event.shiftKey){event.preventDefault();controlRef.current?.focus();return;}
+          if(event.key==='F2'){event.preventDefault();controlRef.current?.focus();return;}
           if(event.nativeEvent.isComposing||event.metaKey||event.altKey)return;
           const selectAll=event.ctrlKey&&event.key.toLowerCase()==='a';
           if(event.ctrlKey&&!selectAll)return;
