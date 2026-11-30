@@ -39,6 +39,17 @@ interface CourseRow {
   targetKind?: string;
 }
 
+function rosterPreviewStatus(item: CourseRow): string {
+  if (/^(?:Successful|Completed(?: Successfully)?)$/i.test(item.status ?? '')) return 'Already complete';
+  if (item.blockedReason === 'prerequisites-incomplete') return 'Waiting for prerequisites';
+  if (item.blockedReason === 'nested-learning-requirement') return 'Open its roster first';
+  if (item.isBlocked || (item.action !== 'LAUNCH' && !(item.action === 'VIEW' && ['wbt','assessment'].includes(item.targetKind ?? '')))) {
+    return 'Launch unavailable';
+  }
+  return item.targetKind === 'assessment' || /\b(?:quiz|exam|assessment|test|knowledge check)\b/i.test(item.title)
+    ? 'Assessment approval required' : 'Ready to queue';
+}
+
 interface DetectionSnapshot {
   detected?: string;
   detail?: string;
@@ -405,6 +416,11 @@ function OperationsSession(props:{helperId:string}) {
     && selected && previousBatch?.input?.target?.targetId === selected.targetId
     && previousBatch.input.target.fingerprint === selected.fingerprint);
 
+  useEffect(() => {
+    setSelectedTitles([]);
+    setAllowBatchAssessment(false);
+  }, [selected?.targetId, selected?.fingerprint]);
+
   const targetInput = useMemo(() => {
     if (!session || !selected) return undefined;
     return {
@@ -437,6 +453,7 @@ function OperationsSession(props:{helperId:string}) {
     setError('');
     try {
       await shared.begin();
+      const batch = capabilityInput.batch as {kind:'certification'|'class'; titles:string[]} | undefined;
       const response = await fetch('/api/operations/actions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -448,6 +465,7 @@ function OperationsSession(props:{helperId:string}) {
           sharedClientId:shared.clientId(),
           workflowId:shared.workflowId(),
           capabilityInput,
+          ...(batch ? {label:batch.kind === 'class' ? 'Complete selected class activities' : 'Complete selected certification courses'} : {}),
           confirm,
           fingerprint: session?.detection?.fingerprint ?? selected?.fingerprint ?? null,
           evidence: session?.detection?.evidence ?? [],
@@ -456,7 +474,7 @@ function OperationsSession(props:{helperId:string}) {
           source: session?.detection ? 'auto-detect' : 'manual-capability',
           targets: [
             ...(selected ? [{ id: selected.targetId, title: selected.title || selected.url }] : []),
-            ...selectedTitles.map((title) => ({ title })),
+            ...(batch?.titles ?? selectedTitles).map((title) => ({ title })),
           ],
         }),
       });
@@ -819,9 +837,7 @@ function OperationsSession(props:{helperId:string}) {
           {rosterItems.map((item) => (
             <label key={item.title} className="flex items-center justify-between gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">
               <span className="flex items-center gap-2"><input type="checkbox" disabled={item.isBlocked} checked={selectedTitles.includes(item.title)} onChange={(event) => setSelectedTitles((current) => event.target.checked ? [...current, item.title] : current.filter((title) => title !== item.title))} />{item.title}</span>
-              <span className="text-xs text-slate-500">{previewReady && !item.isBlocked && !/^(?:Successful|Completed(?: Successfully)?)$/i.test(item.status ?? '')
-                ? item.targetKind === 'assessment' || /\b(?:quiz|exam|assessment|test|knowledge check)\b/i.test(item.title) ? 'Assessment approval required' : 'Ready to queue'
-                : item.isBlocked ? (item.blockedReason === 'prerequisites-incomplete' ? 'Waiting for prerequisites' : item.blockedReason || 'Blocked') : item.status}</span>
+              <span className="text-xs text-slate-500">{previewReady ? rosterPreviewStatus(item) : item.isBlocked ? item.blockedReason || 'Blocked' : item.status}</span>
             </label>
           ))}
           {context?.vmOnly && <div className="space-y-3">
