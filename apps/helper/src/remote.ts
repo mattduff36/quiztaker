@@ -21,7 +21,7 @@ export class RemoteBroker {
     private readonly browser=new RemoteBrowser(`http://127.0.0.1:${Number(process.env.PLAYWRIGHT_CDP_PORT||9222)}`),private readonly now:()=>number=Date.now) {}
   get blocksAutomation():boolean {return (this.reserved&&this.now()<this.reservationUntil)||this.inputActive;}
   start() {void this.tick();}
-  stop() {this.stopped=true;this.generation++;if(this.timer)clearTimeout(this.timer);this.endpoints.clear();this.browser.clear();}
+  stop() {this.stopped=true;this.generation++;if(this.timer)clearTimeout(this.timer);this.endpoints.clear();this.browser.clear();void this.browser.resetViewport().catch(()=>{});}
   private async tick() {
     const generation=this.generation;
     try{
@@ -32,6 +32,7 @@ export class RemoteBroker {
       this.reservationUntil=result.manualReserved&&Number.isFinite(result.leaseUntil)
         ? Math.min(Number(result.leaseUntil),this.now()+15_000):0;
       const manual=result.sessions.some(session=>session.manual);
+      if(!manual)await this.browser.resetViewport().catch(()=>{});
       if(manual!==this.announced){this.announced=manual;this.notice(manual?'Manual browser control · Operations viewer':'Manual browser control released');}
       const live=new Set(result.sessions.map(session=>session.sessionId));
       for(const id of this.endpoints.keys())if(!live.has(id))this.endpoints.delete(id);
@@ -49,6 +50,7 @@ export class RemoteBroker {
             const command=await openRemote<RemoteInput>(endpoint.key,endpoint.context,'input',session.command,endpoint.inputSeq);
             endpoint.inputSeq=session.command.seq;
             const viewOnly=session.command.viewOnly===true;
+            if(viewOnly&&manual&&!session.manual)throw new Error('Another viewer has manual control');
             const deadline=Math.min(session.command.expiresAt,viewOnly?Infinity:session.leaseUntil-1000,Date.now()+5000);
             this.inputActive=true;
             try {await this.browser.input(command,()=>!this.stopped&&Date.now()<deadline&&(viewOnly||(session.manual&&this.reserved&&this.idle())),viewOnly);}
@@ -69,6 +71,7 @@ export class RemoteBroker {
       // No exception/payload reaches the terminal: login input and frames are private.
       if(this.endpoints.size)this.notice('Private browser relay reconnecting. Remote input is unavailable.');
       this.updates=[];
+      if(this.now()>=this.reservationUntil)await this.browser.resetViewport().catch(()=>{});
     }finally{
       if(!this.stopped)this.timer=setTimeout(()=>void this.tick(),this.endpoints.size?700:2000);
     }

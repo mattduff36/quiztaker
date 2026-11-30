@@ -58,6 +58,8 @@ test('encrypted isolated helper-browser roundtrip uses existing tabs with stable
     assert.equal((await adapter.frame(false)).tabId,frame.tabs[0]!.id,'view-only selection never requires automation input control');
     const geometry=await page.evaluate(()=>({w:innerWidth,h:innerHeight,dpr:devicePixelRatio,outerW:outerWidth,outerH:outerHeight}));
     assert.deepEqual(geometry,before,'capture and input do not resize, emulate, zoom or change existing windows');
+    await send({type:'scroll-to',y:600});
+    assert.equal(await page.evaluate(()=>scrollY),600);
     adapter.clear();assert.equal(browser.isConnected(),true);assert.equal(context.pages().length,2);
   }finally{await browser.close();}
 });
@@ -67,7 +69,7 @@ test('manual launch follows the new player tab and scrolling reaches a nested co
   try {
     const context=await browser.newContext({viewport:{width:980,height:720}});
     await context.route('**/*',route=>route.fulfill({contentType:'text/html',body:route.request().url().includes('/player')
-      ? '<title>Player</title><main id="pane" style="position:fixed;inset:0 auto 0 0;width:300px;overflow:auto"><div style="height:3000px">Lesson</div></main>'
+      ? '<title>Player</title><main id="pane" style="position:fixed;inset:0 auto 0 0;width:300px;overflow:auto"><div style="height:3000px">Lesson</div></main><output></output><script>addEventListener("pointerup",event=>document.querySelector("output").textContent=event.clientY)</script>'
       : '<title>Launch</title><button onclick="window.open(\'/player\',\'player\',\'popup,width=300,height=200\')">Continue</button>'}));
     const page=await context.newPage();await page.goto('https://course.invalid/launch');
     const adapter=new RemoteBrowser('http://127.0.0.1:1',browser);
@@ -80,9 +82,33 @@ test('manual launch follows the new player tab and scrolling reaches a nested co
     playerFrame=await adapter.frame(true);
     await adapter.input({type:'scroll',frameId:playerFrame.frameId,tabId:playerFrame.tabId,geometry:playerFrame.geometry,x:0,y:400,at:{x:150,y:170}},()=>true);
     await child.waitForFunction(()=>document.querySelector('#pane')!.scrollTop>0);
+    const paneFrame=await adapter.frame(true);
+    await adapter.input({type:'drag',frameId:paneFrame.frameId,tabId:paneFrame.tabId,geometry:paneFrame.geometry,
+      from:{x:150,y:170},to:{x:170,y:420}},()=>true);
+    assert.equal(await child.locator('output').textContent(),'420');
     const back=await adapter.frame(true);
     await adapter.input({type:'select-tab',targetId:first.tabId,frameId:back.frameId,tabId:back.tabId,geometry:back.geometry},()=>true);
     assert.equal((await adapter.frame(true)).tabId,first.tabId);
     assert.deepEqual(await page.evaluate(()=>({width:innerWidth,height:innerHeight})),{width:980,height:720});
+  }finally{await browser.close();}
+});
+
+test('manual viewer matches a portrait viewport and restores the native VM viewport on release',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try{
+    const context=await browser.newContext({viewport:null});
+    const page=await context.newPage();
+    const other=await context.newPage();
+    const adapter=new RemoteBrowser('http://127.0.0.1:1',browser);
+    const initial=await adapter.frame(true);
+    const otherBefore=await other.evaluate(()=>[innerWidth,innerHeight]);
+    await adapter.input({type:'resize',width:1050,height:1480,frameId:initial.frameId,tabId:initial.tabId,geometry:initial.geometry},()=>true);
+    const portrait=await adapter.frame(true);
+    assert.deepEqual([portrait.geometry.width,portrait.geometry.height],[1050,1480]);
+    assert.deepEqual(await other.evaluate(()=>[innerWidth,innerHeight]),otherBefore);
+    await adapter.resetViewport();
+    const restored=await adapter.frame(false);
+    assert.deepEqual([restored.geometry.width,restored.geometry.height],[initial.geometry.width,initial.geometry.height]);
+    assert.equal(context.pages()[0],page);
   }finally{await browser.close();}
 });

@@ -14,15 +14,21 @@ export const REMOTE_MAX_CIPHER = 900_000;
 export type RemoteContext = { helperId: string; sessionId: string; clientId: string };
 export type SealedRemote = { seq: number; expiresAt: number; iv: string; ciphertext: string };
 export type RemoteGeometry = { width: number; height: number; dpr: number; scrollX: number; scrollY: number; url: string };
+export type RemotePoint = {x:number;y:number};
+export const REMOTE_VIEWPORT_LIMITS = {minWidth:360,minHeight:240,maxWidth:1920,maxHeight:1600};
 export type RemoteFrame = {
   frameId: string; tabId: string; geometry: RemoteGeometry; jpeg: string;
   tabs: Array<{ id: string; title: string; url: string }>;
   capturedAt: number; manual: boolean; message?: string;
+  pageScrollMax?: number;
 };
 export type RemoteAction =
   | { type: 'back' | 'forward' | 'reload' | 'stop' }
   | { type: 'tap'; x: number; y: number }
-  | { type: 'scroll'; x: number; y: number; at?: {x:number;y:number} }
+  | { type: 'drag'; from: RemotePoint; to: RemotePoint }
+  | { type: 'scroll'; x: number; y: number; at?: RemotePoint }
+  | { type: 'scroll-to'; y: number }
+  | { type: 'resize'; width: number; height: number }
   | { type: 'type'; text: string }
   | { type: 'key'; key: string }
   | { type: 'select-tab'; targetId: string }
@@ -88,9 +94,13 @@ export function safeRemoteUrl(value: string): boolean {
       && !/^[\d.[\]:]+$/.test(url.hostname) && !url.port;
   } catch { return false; }
 }
-export function sameRemoteGeometry(a: RemoteGeometry, b: RemoteGeometry): boolean {
-  return a.width === b.width && a.height === b.height && a.dpr === b.dpr
-    && a.scrollX === b.scrollX && a.scrollY === b.scrollY && a.url === b.url;
+export function sameRemoteGeometry(a: RemoteGeometry, b: RemoteGeometry, compareScroll = true): boolean {
+  return a.width === b.width && a.height === b.height && a.dpr === b.dpr && a.url === b.url
+    && (!compareScroll || (a.scrollX === b.scrollX && a.scrollY === b.scrollY));
+}
+function insideViewport(point: RemotePoint | undefined, geometry: RemoteGeometry): boolean {
+  return Boolean(point && Number.isFinite(point.x) && Number.isFinite(point.y)
+    && point.x >= 0 && point.x < geometry.width && point.y >= 0 && point.y < geometry.height);
 }
 export function assertRemoteInput(value: unknown): asserts value is RemoteInput {
   if (!value || typeof value !== 'object') throw new Error('Invalid remote input');
@@ -103,12 +113,22 @@ export function assertRemoteInput(value: unknown): asserts value is RemoteInput 
   switch (v.type) {
     case 'back': case 'forward': case 'reload': case 'stop': break;
     case 'tap':
-      if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || v.x < 0 || v.y < 0 || v.x >= v.geometry.width || v.y >= v.geometry.height) throw new Error('Tap is outside the viewport');
+      if (!insideViewport(v,v.geometry)) throw new Error('Tap is outside the viewport');
+      break;
+    case 'drag':
+      if (!insideViewport(v.from,v.geometry) || !insideViewport(v.to,v.geometry)) throw new Error('Drag is outside the viewport');
+      break;
+    case 'resize':
+      if (!Number.isInteger(v.width) || !Number.isInteger(v.height)
+        || v.width < REMOTE_VIEWPORT_LIMITS.minWidth || v.height < REMOTE_VIEWPORT_LIMITS.minHeight
+        || v.width > REMOTE_VIEWPORT_LIMITS.maxWidth || v.height > REMOTE_VIEWPORT_LIMITS.maxHeight) throw new Error('Invalid viewer dimensions');
       break;
     case 'scroll':
       if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || Math.abs(v.x) > 2000 || Math.abs(v.y) > 2000) throw new Error('Invalid remote scroll');
-      if (v.at !== undefined && (!v.at || !Number.isFinite(v.at.x) || !Number.isFinite(v.at.y)
-        || v.at.x < 0 || v.at.y < 0 || v.at.x >= v.geometry.width || v.at.y >= v.geometry.height)) throw new Error('Scroll origin is outside the viewport');
+      if (v.at !== undefined && !insideViewport(v.at,v.geometry)) throw new Error('Scroll origin is outside the viewport');
+      break;
+    case 'scroll-to':
+      if (!Number.isFinite(v.y) || v.y < 0 || v.y > 10_000_000) throw new Error('Invalid scrollbar position');
       break;
     case 'type': if (typeof v.text !== 'string' || v.text.length > 4000) throw new Error('Remote text is too long'); break;
     case 'key': if (!(REMOTE_KEYS as readonly string[]).includes(v.key)) throw new Error('Unsupported remote key'); break;

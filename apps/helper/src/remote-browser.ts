@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { Browser, Page } from 'playwright';
+import type { Browser, CDPSession, Page } from 'playwright';
 import type sharp from 'sharp';
 import { assertRemoteInput, sameRemoteGeometry, type RemoteFrame, type RemoteGeometry, type RemoteInput } from '@quiztaker/core/remote';
 import { getAutomationRoot } from './config.js';
@@ -13,6 +13,7 @@ export class RemoteBrowser {
   private selected:string|null=null;
   private observed=new WeakSet<Page>();
   private frames=new Map<string,RemoteFrame>();
+  private manualViewport: {page:Page;session:CDPSession}|null=null;
   private readonly tabs:BrowserTools;
   private readonly capture:(page:Page,geometry:RemoteGeometry,format:string)=>Promise<Buffer>;
   private readonly protect:(page:Page)=>Promise<void>;
@@ -54,10 +55,11 @@ export class RemoteBrowser {
     const geometry=await this.geometry(page);
     const pixels=await this.capture(page,geometry,'jpeg');
     const makeJpeg=require(join(getAutomationRoot(),'node_modules','sharp')) as typeof sharp;
-    const jpeg=await makeJpeg(pixels).resize({width:1440,height:1080,fit:'inside',withoutEnlargement:true}).jpeg({quality:50}).toBuffer();
+    const jpeg=await makeJpeg(pixels).resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).jpeg({quality:48}).toBuffer();
     if(jpeg.length>480_000)throw new Error('Browser image exceeds the private relay limit');
     if(!sameRemoteGeometry(geometry,await this.geometry(page)))throw new Error('Browser changed during capture. Retrying.');
-    const frame:RemoteFrame={frameId:randomUUID(),tabId:this.selected!,geometry,jpeg:jpeg.toString('base64'),tabs,capturedAt:Date.now(),manual};
+    const pageScrollMax=await page.evaluate(()=>Math.min(10_000_000,Math.max(0,(document.scrollingElement?.scrollHeight ?? innerHeight)-innerHeight)));
+    const frame:RemoteFrame={frameId:randomUUID(),tabId:this.selected!,geometry,jpeg:jpeg.toString('base64'),tabs,capturedAt:Date.now(),manual,pageScrollMax};
     this.frames.set(frame.frameId,frame);
     for(const [id,old] of this.frames)if(Date.now()-old.capturedAt>8_000 || this.frames.size>12)this.frames.delete(id);
     return frame;
@@ -71,10 +73,18 @@ export class RemoteBrowser {
       || !sameRemoteGeometry(frame.geometry,input.geometry))throw new Error('Browser image is stale. Wait for a fresh image.');
     const browser=await this.connection();
     const page=await this.tabs.selectBrowserPage(browser.contexts().flatMap(context=>context.pages()),0,input.tabId);
-    if(!sameRemoteGeometry(input.geometry,await this.geometry(page)))throw new Error('Browser geometry changed. Wait for a fresh image.');
+    const compareScroll=input.type!=='scroll'&&input.type!=='scroll-to'&&input.type!=='resize';
+    if(!sameRemoteGeometry(input.geometry,await this.geometry(page),compareScroll))throw new Error('Browser geometry changed. Wait for a fresh image.');
     if(!authorized())throw new Error('Manual control expired');
     if(!viewOnly)await this.protect(page);
     if(!authorized())throw new Error('Manual control expired');
+    if(input.type==='scroll'||input.type==='drag'||input.type==='tap'||input.type==='resize') {
+      await page.bringToFront();
+      if(!authorized())throw new Error('Manual control expired');
+      if(!sameRemoteGeometry(input.geometry,await this.geometry(page),compareScroll)) {
+        throw new Error('Browser geometry changed. Wait for a fresh image.');
+      }
+    }
     switch(input.type) {
       case 'back':await page.goBack({waitUntil:'commit',timeout:5000});break;
       case 'forward':await page.goForward({waitUntil:'commit',timeout:5000});break;
@@ -86,15 +96,64 @@ export class RemoteBrowser {
         break;
       }
       case 'tap':await page.mouse.click(input.x,input.y);break;
-      case 'scroll':
-        await page.mouse.move(input.at?.x ?? input.geometry.width/2,input.at?.y ?? input.geometry.height/2);
-        if (authorized()) await page.mouse.wheel(input.x,input.y);
+      case 'drag':
+        await page.mouse.move(input.from.x,input.from.y);
+        if(!authorized())throw new Error('Manual control expired');
+        await page.mouse.down();
+        try {if(authorized())await page.mouse.move(input.to.x,input.to.y,{steps:8});}
+        finally {await page.mouse.up();}
         break;
+      case 'scroll':{
+        const point=input.at??{x:input.geometry.width/2,y:input.geometry.height/2};
+        await page.mouse.move(point.x,point.y);
+        if(!authorized())throw new Error('Manual control expired');
+        const before=await page.evaluate(({x,y})=>{
+          const root=document.scrollingElement;
+          let node:Element|null=document.elementFromPoint(x,y);
+          while(node&&node!==root){
+            const style=getComputedStyle(node);
+            if((node.scrollHeight>node.clientHeight&&/auto|scroll/.test(style.overflowY))
+              ||(node.scrollWidth>node.clientWidth&&/auto|scroll/.test(style.overflowX)))break;
+            node=node.parentElement;
+          }
+          return {nested:Boolean(node&&node!==root),x:(node||root)?.scrollLeft??0,y:(node||root)?.scrollTop??0};
+        },point);
+        if(!authorized())throw new Error('Manual control expired');
+        await page.mouse.wheel(input.x,input.y);
+        // Chromium occasionally acknowledges a wheel command without moving
+        // the top-level document. Wait briefly for native scroll before
+        // falling back to the document's scroll position on that same page.
+        if(!before.nested){
+          await page.waitForFunction(({x,y})=>scrollX!==x||scrollY!==y,before,{timeout:180}).catch(()=>{});
+          if(authorized()&&page.url()===input.geometry.url){
+            await page.evaluate(({before,x,y,point})=>{
+              if(scrollX!==before.x||scrollY!==before.y||document.elementFromPoint(point.x,point.y)?.closest('iframe,canvas'))return;
+              window.scrollBy({left:x,top:y,behavior:'instant'});
+            },{before,x:input.x,y:input.y,point});
+          }
+        }
+        break;
+      }
+      case 'scroll-to':
+        await page.evaluate(y=>window.scrollTo({top:y,behavior:'instant'}),input.y);
+        break;
+      case 'resize':{
+        if(this.manualViewport?.page!==page){
+          await this.resetViewport();
+          this.manualViewport={page,session:await page.context().newCDPSession(page)};
+        }
+        if(!authorized())throw new Error('Manual control expired');
+        await this.manualViewport.session.send('Emulation.setDeviceMetricsOverride',{
+          width:input.width,height:input.height,deviceScaleFactor:1,mobile:false,
+        });
+        break;
+      }
       case 'type':await page.keyboard.insertText(input.text);break;
       case 'key':await page.keyboard.press(input.key);break;
       case 'select-tab':{
         const target=await this.tabs.selectBrowserPage(browser.contexts().flatMap(context=>context.pages()),0,input.targetId);
         if(!frame.tabs.some(tab=>tab.id===input.targetId))throw new Error('Tab was not in the current browser image');
+        if(this.manualViewport?.page!==target)await this.resetViewport().catch(()=>{});
         if(!viewOnly){await this.protect(target);await target.bringToFront();}
         this.selected=input.targetId;
         break;
@@ -102,6 +161,13 @@ export class RemoteBrowser {
       case 'navigate':await page.goto(input.url,{waitUntil:'commit',timeout:5000});break;
     }
     this.frames.clear();
+  }
+  async resetViewport():Promise<void> {
+    const viewport=this.manualViewport;
+    this.manualViewport=null;
+    if(!viewport)return;
+    try {await viewport.session.send('Emulation.clearDeviceMetricsOverride');}
+    finally {await viewport.session.detach().catch(()=>{});this.frames.clear();}
   }
   clear():void {this.frames.clear();}
 }

@@ -5,7 +5,7 @@ import type {RemoteBrowser} from '../src/remote-browser.js';
 
 test('relay outage cannot retain local automation reservation beyond the server lease',async()=>{
   let now=1000,calls=0;
-  const browser={clear(){}} as unknown as RemoteBrowser;
+  const browser={clear(){},async resetViewport(){}} as unknown as RemoteBrowser;
   const broker=new RemoteBroker('fixture',async()=>{
     if(++calls>1)throw new Error('Relay unavailable');
     return {sessions:[],manualReserved:true,leaseUntil:2000};

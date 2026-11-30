@@ -1,13 +1,13 @@
 'use client';
 import { useEffect,useEffectEvent,useRef,useState } from 'react';
 import { RefreshCw,Hand,Eye,ArrowDown,ArrowUp,ArrowLeft,ArrowRight,Send,Minimize2,Maximize2,ExternalLink,Square,X } from 'lucide-react';
-import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,safeRemoteUrl,REMOTE_KEYS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
+import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,safeRemoteUrl,sameRemoteGeometry,REMOTE_KEYS,REMOTE_VIEWPORT_LIMITS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
 import { readJsonResponse } from '@/lib/operations-readiness';
 import { BrowserPictureInPicture } from './browser-picture-in-picture';
 type Relay={helperKey?:string|null;frame?:SealedRemote|null;manual?:boolean;reserved?:boolean;controlBlocked?:boolean;status?:string;acknowledgedSeq?:number};
 type Endpoint={context:RemoteContext;privateKey:CryptoKey;key?:CryptoKey;frameSeq:number;inputSeq:number};
-type BufferedInput = Extract<RemoteAction,{type:'key'|'type'|'scroll'}>;
-type QueuedInput = {tabId:string;url:string;action:BufferedInput};
+type BufferedInput = Extract<RemoteAction,{type:'key'|'type'|'scroll'|'scroll-to'}>;
+type QueuedInput = {tabId:string;url:string;width:number;height:number;action:BufferedInput};
 const clampWheel = (value:number) => Math.max(-2000,Math.min(2000,value));
 
 function browserPoint(frame:RemoteFrame,image:HTMLImageElement,x:number,y:number) {
@@ -18,7 +18,7 @@ function browserPoint(frame:RemoteFrame,image:HTMLImageElement,x:number,y:number
   };
 }
 
-export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:string;onManual?:()=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canPopOut?:boolean}) {
+export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:string;onManual?:()=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canPopOut?:boolean;responsive?:boolean}) {
   const [frame,setFrame]=useState<RemoteFrame|null>(null);
   const [relay,setRelay]=useState<Relay>({});
   const [error,setError]=useState('');
@@ -31,8 +31,13 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   const [clock,setClock]=useState(Date.now());
   const [queueVersion,updateQueue]=useState(0);
   const [address,setAddress]=useState<string|null>(null);
+  const [scrollDraft,setScrollDraft]=useState<number|null>(null);
   const queue=useRef<QueuedInput[]>([]);
   const imageRef=useRef<HTMLImageElement>(null);
+  const canvasRef=useRef<HTMLDivElement>(null);
+  const [viewerSize,setViewerSize]=useState<{width:number;height:number}|null>(null);
+  const resizeAttempt=useRef('');
+  const pointerStart=useRef<{pointer:number;x:number;y:number;frame:RemoteFrame}|null>(null);
   const keyboardRef=useRef<HTMLTextAreaElement>(null);
   const controlRef=useRef<HTMLButtonElement>(null);
   const minimumFrame=useRef(0);
@@ -60,7 +65,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     let current:Endpoint|undefined;
     const openedAt=Date.now();
     inputLock.current=false;setPending(false);setUncertain(false);selectedTab.current=null;
-    queue.current=[];minimumFrame.current=0;setAddress(null);
+    queue.current=[];minimumFrame.current=0;resizeAttempt.current='';pointerStart.current=null;setAddress(null);setScrollDraft(null);
     async function poll() {
       if(disposed||!current)return;
       try{
@@ -128,7 +133,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   async function control(action:'control'|'release') {
     const current=endpoint.current;
     if(!current||inputLock.current)return false;
-    inputLock.current=true;setPending(true);queue.current=[];
+    inputLock.current=true;setPending(true);queue.current=[];resizeAttempt.current='';pointerStart.current=null;
     setActionError('');
     try{
       await request(current.context,action);
@@ -160,13 +165,17 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   function enqueue(action:BufferedInput) {
     if(!relay.manual||!fresh||uncertain||!frame)return;
     const last=queue.current.at(-1);
-    if(last?.tabId===frame.tabId&&last.url===frame.geometry.url&&last.action.type==='type'&&action.type==='type'
+    const sameTarget=last?.tabId===frame.tabId&&last.url===frame.geometry.url
+      &&last.width===frame.geometry.width&&last.height===frame.geometry.height;
+    if(sameTarget&&last.action.type==='type'&&action.type==='type'
       &&last.action.text.length+action.text.length<=4000) {
       last.action.text+=action.text;
-    } else if(last?.tabId===frame.tabId&&last.url===frame.geometry.url&&last.action.type==='scroll'&&action.type==='scroll') {
+    } else if(sameTarget&&last.action.type==='scroll'&&action.type==='scroll') {
       last.action={...action,x:clampWheel(last.action.x+action.x),y:clampWheel(last.action.y+action.y)};
+    } else if(sameTarget&&last.action.type==='scroll-to'&&action.type==='scroll-to') {
+      last.action=action;
     } else if(queue.current.length<24) {
-      queue.current.push({tabId:frame.tabId,url:frame.geometry.url,action});
+      queue.current.push({tabId:frame.tabId,url:frame.geometry.url,width:frame.geometry.width,height:frame.geometry.height,action});
     } else {
       setActionError('Input is arriving faster than the VM can apply it. Wait for the browser to catch up.');
       return;
@@ -178,12 +187,15 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     if(!canInput||!frame||inputLock.current)return;
     const next=queue.current.shift();
     if(!next)return;
-    if(next.tabId!==frame.tabId||next.url!==frame.geometry.url){
+    if(next.tabId!==frame.tabId||next.url!==frame.geometry.url||next.width!==frame.geometry.width||next.height!==frame.geometry.height){
       queue.current=[];setActionError('The VM page changed. Pending keyboard and mouse input was cleared.');return;
     }
     void input(next.action);
   });
   useEffect(()=>{drainQueue();},[canInput,frame,queueVersion,relay.manual,uncertain]);
+  useEffect(()=>{
+    if(!relay.manual||uncertain||frame?.geometry.scrollY===scrollDraft)setScrollDraft(null);
+  },[frame?.geometry.scrollY,relay.manual,scrollDraft,uncertain]);
   const wheel=useEffectEvent((event:WheelEvent)=>{
     const image=imageRef.current;
     if(!props.fullPage||!image||!frame||!fresh||!relay.manual||event.ctrlKey||event.metaKey)return;
@@ -199,6 +211,31 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     image.addEventListener('wheel',onWheel,{passive:false});
     return()=>image.removeEventListener('wheel',onWheel);
   },[props.fullPage,hasFrame]);
+  useEffect(()=>{
+    const canvas=canvasRef.current;
+    if(!props.responsive||!canvas)return;
+    let timer:ReturnType<typeof setTimeout>;
+    const observer=new ResizeObserver(([entry])=>{
+      clearTimeout(timer);
+      const {width,height}=entry.contentRect;
+      timer=setTimeout(()=>setViewerSize({
+        width:Math.max(REMOTE_VIEWPORT_LIMITS.minWidth,Math.min(REMOTE_VIEWPORT_LIMITS.maxWidth,Math.floor(width))),
+        height:Math.max(REMOTE_VIEWPORT_LIMITS.minHeight,Math.min(REMOTE_VIEWPORT_LIMITS.maxHeight,Math.floor(height))),
+      }),180);
+    });
+    observer.observe(canvas);
+    return()=>{observer.disconnect();clearTimeout(timer);};
+  },[props.responsive]);
+  const resizeViewer=useEffectEvent(()=>{
+    if(!props.responsive||!canInput||!frame||!viewerSize||queue.current.length||pointerStart.current)return;
+    const {width,height}=viewerSize;
+    if(frame.geometry.width===width&&frame.geometry.height===height)return;
+    const sizeKey=`${frame.tabId}:${width}:${height}`;
+    if(resizeAttempt.current===sizeKey)return;
+    resizeAttempt.current=sizeKey;
+    void input({type:'resize',width,height});
+  });
+  useEffect(()=>{resizeViewer();},[canInput,frame?.tabId,frame?.geometry.width,frame?.geometry.height,viewerSize]);
   function navigate() {
     const raw=address?.trim();
     if(!raw||!canInput||queue.current.length)return;
@@ -237,10 +274,31 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
         <p role="status">{error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.manual?'Click the page to type. F2 returns to the toolbar.':relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
       </div>
     </header>
-    <div className="relative min-h-0 flex-1 overflow-hidden bg-slate-950 focus-within:ring-2 focus-within:ring-inset focus-within:ring-cyan-400">
+    <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden bg-slate-950 focus-within:ring-2 focus-within:ring-inset focus-within:ring-cyan-400" style={{containerType:'size'}}>
       {frame?<img ref={imageRef} src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live view of the VM browser" draggable={false}
-        className={`absolute inset-0 m-auto max-h-full max-w-full select-none ${relay.manual?'cursor-default':''}`}
-        onClick={event=>{if(canInput&&!queue.current.length){keyboardRef.current?.focus({preventScroll:true});void input({type:'tap',...browserPoint(frame,event.currentTarget,event.clientX,event.clientY)});}}}/>
+        className={`absolute inset-0 m-auto h-auto max-h-full max-w-full select-none ${relay.manual?'cursor-default':''}`}
+        style={{width:`min(100cqw, calc(100cqh * ${frame.geometry.width/frame.geometry.height}))`}}
+        onPointerDown={event=>{
+          if(!canInput||queue.current.length||event.button!==0)return;
+          event.preventDefault();
+          const point=browserPoint(frame,event.currentTarget,event.clientX,event.clientY);
+          event.currentTarget.setPointerCapture(event.pointerId);
+          pointerStart.current={pointer:event.pointerId,...point,frame};
+        }}
+        onPointerCancel={()=>{pointerStart.current=null;}}
+        onPointerUp={event=>{
+          const start=pointerStart.current;
+          pointerStart.current=null;
+          if(!canInput||!start||start.pointer!==event.pointerId||start.frame.tabId!==frame.tabId
+            ||!sameRemoteGeometry(start.frame.geometry,frame.geometry))return;
+          const end=browserPoint(frame,event.currentTarget,event.clientX,event.clientY);
+          keyboardRef.current?.focus({preventScroll:true});
+          if(props.responsive&&Math.hypot(start.x-end.x,start.y-end.y)>5) {
+            void input({type:'drag',from:{x:start.x,y:start.y},to:end});
+          } else {
+            void input({type:'tap',...end});
+          }
+        }}/>
         :<p className="p-6 text-sm text-white">Waiting for a live browser image.</p>}
       <textarea ref={keyboardRef} aria-label="Type into the VM browser" className="sr-only" disabled={!relay.manual} autoComplete="off" spellCheck={false}
         onKeyDown={event=>{
@@ -253,6 +311,12 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
         }}
         onCompositionEnd={event=>{if(event.currentTarget.value)enqueue({type:'type',text:event.currentTarget.value.slice(0,4000)});event.currentTarget.value='';}}
         onChange={event=>{if((event.nativeEvent as InputEvent).isComposing)return;const text=event.currentTarget.value;if(text)enqueue({type:'type',text:text.slice(0,4000)});event.currentTarget.value='';}}/>
+      {props.responsive&&relay.manual&&frame&&Number(frame.pageScrollMax)>0&&
+        <input type="range" aria-label="VM page scrollbar" min={0} max={frame.pageScrollMax} step={1}
+          value={Math.min(frame.pageScrollMax!,scrollDraft??frame.geometry.scrollY)}
+          className="absolute inset-y-1 right-0 z-10 m-0 w-4 cursor-ns-resize accent-cyan-700"
+          style={{writingMode:'vertical-lr',direction:'ltr'}} disabled={!fresh||uncertain}
+          onChange={event=>{const y=event.currentTarget.valueAsNumber;setScrollDraft(y);enqueue({type:'scroll-to',y});}}/>}
     </div>
   </section>;
   return <section aria-labelledby="remote-browser-heading" className={props.floating?'fixed bottom-4 right-3 z-40 w-[min(340px,calc(100vw-24px))] overflow-hidden rounded-xl border border-slate-500 bg-white shadow-lg':'min-w-0 overflow-hidden rounded-xl border border-slate-300 bg-white'}>
