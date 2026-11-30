@@ -49,6 +49,9 @@ Propose each newly discovered idea to the owner and record their decision before
 - NETGEAR quiz results: the review displays a Finished status and Grade
   row. Accept that rendered review as evidence of submission and score.
   A partial score without a published pass mark needs its own status.
+- Mobile course browser: use a one-finger swipe to scroll the VM page in
+  Operations or the full-screen view. The full-screen toolbar offers a
+  keyboard button for typing into a field selected on the VM page.
 
 Production verification: the Start browser button recovered Chromium, the
 tab refresh returned the signed-in NETGEAR course, and the guidebook action

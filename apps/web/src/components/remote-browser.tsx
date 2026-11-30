@@ -1,6 +1,6 @@
 'use client';
-import { useEffect,useEffectEvent,useRef,useState } from 'react';
-import { RefreshCw,Hand,Eye,ArrowDown,ArrowUp,ArrowLeft,ArrowRight,Send,Minimize2,Maximize2,ExternalLink,Square,X } from 'lucide-react';
+import { useEffect,useEffectEvent,useRef,useState,type PointerEvent } from 'react';
+import { RefreshCw,Hand,Eye,ArrowDown,ArrowUp,ArrowLeft,ArrowRight,Send,Minimize2,Maximize2,ExternalLink,Square,X,Keyboard } from 'lucide-react';
 import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,safeRemoteUrl,sameRemoteGeometry,REMOTE_KEYS,REMOTE_VIEWPORT_LIMITS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
 import { readJsonResponse } from '@/lib/operations-readiness';
 import { BrowserPictureInPicture } from './browser-picture-in-picture';
@@ -37,7 +37,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   const canvasRef=useRef<HTMLDivElement>(null);
   const [viewerSize,setViewerSize]=useState<{width:number;height:number}|null>(null);
   const resizeAttempt=useRef({key:'',count:0});
-  const pointerStart=useRef<{pointer:number;x:number;y:number;frame:RemoteFrame}|null>(null);
+  const pointerStart=useRef<{pointer:number;clientX:number;clientY:number;frame:RemoteFrame}|null>(null);
   const keyboardRef=useRef<HTMLTextAreaElement>(null);
   const controlRef=useRef<HTMLButtonElement>(null);
   const minimumFrame=useRef(0);
@@ -292,6 +292,38 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     if((relay.reserved||relay.manual)&&!await control('release'))return;
     props.onFloat?.();
   }
+  function startPointer(event:PointerEvent<HTMLImageElement>) {
+    if(!frame||!canInput||queue.current.length||event.button!==0||!event.isPrimary)return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pointerStart.current={pointer:event.pointerId,clientX:event.clientX,clientY:event.clientY,frame};
+  }
+  function endPointer(event:PointerEvent<HTMLImageElement>) {
+    const start=pointerStart.current;
+    if(!start||start.pointer!==event.pointerId)return;
+    pointerStart.current=null;
+    if(!canInput||!frame||start.frame.tabId!==frame.tabId||!sameRemoteGeometry(start.frame.geometry,frame.geometry))return;
+    const image=event.currentTarget;
+    const end=browserPoint(frame,image,event.clientX,event.clientY);
+    const dx=start.clientX-event.clientX,dy=start.clientY-event.clientY;
+    const touch=event.pointerType==='touch';
+    if(touch&&Math.hypot(dx,dy)>8) {
+      const rect=image.getBoundingClientRect();
+      enqueue({type:'scroll',x:clampWheel(dx*frame.geometry.width/rect.width),
+        y:clampWheel(dy*frame.geometry.height/rect.height),at:browserPoint(frame,image,start.clientX,start.clientY)});
+      return;
+    }
+    const from=browserPoint(frame,image,start.clientX,start.clientY);
+    if(!touch)keyboardRef.current?.focus({preventScroll:true});
+    if(!touch&&props.responsive&&Math.hypot(from.x-end.x,from.y-end.y)>5) {
+      void input({type:'drag',from,to:end});
+    } else {
+      void input({type:'tap',...end});
+    }
+  }
+  function cancelPointer(event:PointerEvent<HTMLImageElement>) {
+    if(pointerStart.current?.pointer===event.pointerId)pointerStart.current=null;
+  }
   const button='inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-40';
   const tool='grid size-10 shrink-0 place-items-center rounded-md text-slate-700 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-35';
   const popOutHref=frame?.tabId?`/course-browser?tab=${encodeURIComponent(frame.tabId)}`:'/course-browser';
@@ -305,13 +337,14 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
           <button type="button" aria-label="Refresh" title="Refresh" disabled={!canInput} onClick={()=>void input({type:'reload'})} className={tool}><RefreshCw className="size-4"/></button>
         </div>
         <form className="order-last flex min-w-0 flex-[1_0_100%] rounded-md border border-slate-300 bg-white sm:order-none sm:flex-1" onSubmit={event=>{event.preventDefault();navigate();}}>
-          <input aria-label="VM address" value={address??frame?.geometry.url??''} onChange={event=>setAddress(event.target.value)} onKeyDown={event=>{if(event.key==='Escape')setAddress(null);}} readOnly={!relay.manual} maxLength={4000} spellCheck={false} autoComplete="off" className="min-h-10 min-w-0 flex-1 rounded-l-md px-3 font-mono text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-cyan-700"/>
+          <input aria-label="VM address" value={address??frame?.geometry.url??''} onChange={event=>setAddress(event.target.value)} onKeyDown={event=>{if(event.key==='Escape')setAddress(null);}} readOnly={!relay.manual} maxLength={4000} spellCheck={false} autoComplete="off" className="min-h-10 min-w-0 flex-1 rounded-l-md px-3 font-mono text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-cyan-700 sm:text-sm"/>
           <button type="submit" aria-label="Go to address" title="Go to address" disabled={!canInput||!address?.trim()} className={tool}><ArrowRight className="size-4"/></button>
         </form>
         <button ref={controlRef} type="button" disabled={pending||(!relay.reserved&&(!fresh||relay.controlBlocked===true))} onClick={()=>void control(relay.reserved?'release':'control')} className={button}>
           <Hand className="size-4" aria-hidden="true"/>{relay.reserved?'Release control':'Take control'}
         </button>
         <button type="button" aria-label="Reconnect viewer" title="Reconnect viewer" onClick={()=>setReconnect(value=>value+1)} className={tool}><RefreshCw className="size-4"/></button>
+        {relay.manual&&<button type="button" aria-label="Open VM keyboard" title="Open VM keyboard" onClick={()=>keyboardRef.current?.focus({preventScroll:true})} className={tool}><Keyboard className="size-4"/></button>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-slate-700">
         {frame&&<label className="flex max-w-full items-center gap-2 font-semibold">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-8 min-w-0 max-w-[min(440px,65vw)] truncate rounded border border-slate-300 bg-white px-2 font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>}
@@ -320,31 +353,11 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     </header>
     <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden bg-slate-950 focus-within:ring-2 focus-within:ring-inset focus-within:ring-cyan-400" style={{containerType:'size'}}>
       {frame?<img ref={imageRef} src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live view of the VM browser" draggable={false}
-        className={`absolute inset-0 m-auto h-auto max-h-full max-w-full select-none ${relay.manual?'cursor-default':''}`}
+        className={`absolute inset-0 m-auto h-auto max-h-full max-w-full select-none ${relay.manual?'touch-none cursor-default':''}`}
         style={{width:`min(100cqw, calc(100cqh * ${frame.geometry.width/frame.geometry.height}))`}}
-        onPointerDown={event=>{
-          if(!canInput||queue.current.length||event.button!==0)return;
-          event.preventDefault();
-          const point=browserPoint(frame,event.currentTarget,event.clientX,event.clientY);
-          event.currentTarget.setPointerCapture(event.pointerId);
-          pointerStart.current={pointer:event.pointerId,...point,frame};
-        }}
-        onPointerCancel={()=>{pointerStart.current=null;}}
-        onPointerUp={event=>{
-          const start=pointerStart.current;
-          pointerStart.current=null;
-          if(!canInput||!start||start.pointer!==event.pointerId||start.frame.tabId!==frame.tabId
-            ||!sameRemoteGeometry(start.frame.geometry,frame.geometry))return;
-          const end=browserPoint(frame,event.currentTarget,event.clientX,event.clientY);
-          keyboardRef.current?.focus({preventScroll:true});
-          if(props.responsive&&Math.hypot(start.x-end.x,start.y-end.y)>5) {
-            void input({type:'drag',from:{x:start.x,y:start.y},to:end});
-          } else {
-            void input({type:'tap',...end});
-          }
-        }}/>
+        onPointerDown={startPointer} onPointerCancel={cancelPointer} onPointerUp={endPointer}/>
         :<p className="p-6 text-sm text-white">Waiting for a live browser image.</p>}
-      <textarea ref={keyboardRef} aria-label="Type into the VM browser" className="sr-only" disabled={!relay.manual} autoComplete="off" spellCheck={false}
+      <textarea ref={keyboardRef} aria-label="Type into the VM browser" className="sr-only text-base" disabled={!relay.manual} autoComplete="off" spellCheck={false}
         onKeyDown={event=>{
           if(event.key==='F2'){event.preventDefault();controlRef.current?.focus();return;}
           if(event.nativeEvent.isComposing||event.metaKey||event.altKey)return;
@@ -383,9 +396,9 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     </header>
     <div className="min-h-40 bg-slate-950">
       {/* The image uses its intrinsic aspect ratio; taps map to existing CSS pixels, never device emulation. */}
-      {frame?<img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live view of the selected desktop course browser tab" draggable={false}
-        onClick={event=>{const rect=event.currentTarget.getBoundingClientRect();void input({type:'tap',x:(event.clientX-rect.left)*frame.geometry.width/rect.width,y:(event.clientY-rect.top)*frame.geometry.height/rect.height});}}
-        className={`block h-auto w-full ${canInput?'cursor-crosshair':'cursor-default'}`}/>:<p className="p-6 text-sm text-slate-200">Waiting for a live browser image. Keep Vitriol Helper connected.</p>}
+      {frame?<img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live view of the selected course browser tab" draggable={false}
+        onPointerDown={startPointer} onPointerCancel={cancelPointer} onPointerUp={endPointer}
+        className={`block h-auto w-full select-none ${relay.manual?'touch-none':''} ${canInput?'cursor-crosshair':'cursor-default'}`}/>:<p className="p-6 text-sm text-slate-200">Waiting for a live browser image. Keep Vitriol Helper connected.</p>}
     </div>
     <div className="space-y-4 p-4 sm:p-6">
       <div aria-label="Browser navigation" className="flex flex-wrap gap-2"><button type="button" disabled={!canInput} onClick={()=>void input({type:'back'})} className={button}><ArrowLeft className="size-4" aria-hidden="true"/>Back</button><button type="button" disabled={!canInput} onClick={()=>void input({type:'forward'})} className={button}><ArrowRight className="size-4" aria-hidden="true"/>Forward</button><button type="button" disabled={!canInput} onClick={()=>void input({type:'reload'})} className={button}><RefreshCw className="size-4" aria-hidden="true"/>Refresh</button></div>

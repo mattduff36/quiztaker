@@ -8,6 +8,8 @@ import {build} from 'esbuild';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 import {chromium,expect} from '@playwright/test';
+import {createRemoteKeys,deriveRemoteKey,openRemote,sealRemote} from '@quiztaker/core/remote';
+import sharp from 'sharp';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const temp=await mkdtemp(join(tmpdir(),'vitriol-operations-'));
@@ -21,7 +23,8 @@ import{HelperOnboarding}from ${JSON.stringify(join(root,'apps/web/src/components
 import{ReviewList}from ${JSON.stringify(join(root,'apps/web/src/components/review-list.tsx').replaceAll('\\','/'))};
 import{RevokeHelperButton}from ${JSON.stringify(join(root,'apps/web/src/components/revoke-helper-button.tsx').replaceAll('\\','/'))};
 import{AppShell}from ${JSON.stringify(join(root,'apps/web/src/components/app-shell.tsx').replaceAll('\\','/'))};
-function Fixture(){const[away,setAway]=React.useState(false);return <AppShell email="operator@example.invalid"><div className="fixture">{location.pathname==='/setup-test'?<><HelperOnboarding download={{status:'unavailable',url:null}} connection={{state:'not-paired'}}/><RevokeHelperButton helperId="${helperId}"/><ReviewList reviews={[{id:'review-1',type:'test',title:'Review example',detail:'Review this item',next_action:'Retry the page',created_at:new Date().toISOString()}]}/></>:away?<p>Another page</p>:<><button onClick={()=>setAway(true)}>Navigate fixture away</button><OperationsClient helperId="${helperId}"/></>}</div></AppShell>};createRoot(document.getElementById('root')!).render(<Fixture/>);`);
+import{RemoteBrowserView}from ${JSON.stringify(join(root,'apps/web/src/components/remote-browser.tsx').replaceAll('\\','/'))};
+function Fixture(){const[away,setAway]=React.useState(false);if(location.pathname==='/course-browser-test')return <main className="h-dvh overflow-hidden"><RemoteBrowserView helperId="${helperId}" fullPage/></main>;return <AppShell email="operator@example.invalid"><div className="fixture">{location.pathname==='/setup-test'?<><HelperOnboarding download={{status:'unavailable',url:null}} connection={{state:'not-paired'}}/><RevokeHelperButton helperId="${helperId}"/><ReviewList reviews={[{id:'review-1',type:'test',title:'Review example',detail:'Review this item',next_action:'Retry the page',created_at:new Date().toISOString()}]}/></>:away?<p>Another page</p>:<><button onClick={()=>setAway(true)}>Navigate fixture away</button><OperationsClient helperId="${helperId}"/></>}</div></AppShell>};createRoot(document.getElementById('root')!).render(<Fixture/>);`);
 await writeFile(join(temp,'navigation.ts'),`export const useRouter=()=>({refresh:()=>{}}); export const usePathname=()=>location.pathname;`);
 await build({plugins:[{name:'test-router',setup(build){build.onResolve({filter:/^next\/navigation$/},()=>({path:join(temp,'navigation.ts')}));}}],entryPoints:[join(temp,'entry.tsx')],outfile:join(temp,'app.js'),bundle:true,format:'iife',platform:'browser',jsx:'automatic',tsconfig:join(root,'apps/web/tsconfig.json'),define:{'process.env.NODE_ENV':'"test"','process.env':'{}'}});
 const css=await postcss([tailwind({base:join(root,'apps/web')})]).process(await readFile(join(root,'apps/web/src/app/globals.css'),'utf8'),{from:join(root,'apps/web/src/app/globals.css')});
@@ -107,6 +110,7 @@ try{
       const req=route.request(),path=new URL(req.url()).pathname,body=req.postDataJSON()||{};
       if(path==='/api/operations/actions')actions.push(body.capabilityId);
       const {__status,...json}=reply(path,req.method(),body,Date.now(),fixture);
+      if(json.job?.capability_id==='detect')json.job.result.result.detection.detected='document-wbt';
       if(path==='/api/operations/context'){
         json.helper.browser_change_token='passive-title-old';json.session.browser_change_token='fresh-tabs-title-new';
         json.session.tabs.push({targetId:'course-alt',index:2,title:'Another course',url:'https://example.invalid/another',fingerprint:'another'});
@@ -118,17 +122,97 @@ try{
     const picker=page.getByRole('group',{name:'Course tab',exact:true});
     await picker.getByRole('button',{name:/Another course/}).click();
     const mode=page.getByRole('group',{name:'Course activity',exact:true});
-    await mode.getByRole('button',{name:'Co-ordinate with ChatGPT',exact:true}).click();
+    await mode.getByRole('button',{name:'Co-ordinate with Codex',exact:true}).click();
     await picker.getByRole('button',{name:/Xerox course overview/}).click();
     await expect(picker.getByRole('button',{name:/Xerox course overview/})).toHaveAttribute('aria-pressed','true');
-    await expect(mode.getByRole('button',{name:'Co-ordinate with ChatGPT',exact:true})).toHaveAttribute('aria-pressed','true');
+    await expect(mode.getByRole('button',{name:'Co-ordinate with Codex',exact:true})).toHaveAttribute('aria-pressed','true');
     await expect(page.getByLabel(/What would you like to achieve/)).not.toBeEmpty();
+    await page.getByLabel(/What would you like to achieve/).fill('Read and retain the course material.');
     await page.getByRole('button',{name:'Start',exact:true}).click();
     if(failRefresh){await expect(page.getByText('Could not refresh the browser tabs. Check the helper connection.',{exact:true})).toBeVisible();expect(actions).toEqual(['list-tabs']);}
-    else{await expect.poll(()=>actions.includes('quiz-learn')).toBe(true);expect(actions.slice(0,2)).toEqual(['list-tabs','detect']);}
+    else{
+      try{await expect.poll(()=>actions.includes('quiz-learn')).toBe(true);}
+      catch(error){throw new Error(`Operations queued ${actions.join(', ')}. ${await page.locator('main').innerText()}`,{cause:error});}
+      expect(actions.slice(0,2)).toEqual(['list-tabs','detect']);
+    }
     await page.close();
   }
   console.log('PASS stale title inventory never locks tab/mode/tab selection; Start refreshes and inspects, failed refresh queues no course action, at desktop/mobile widths.');
+  {
+    const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),fixture=state(),actions=[];
+    fixture.blocked=true;
+    await page.route('**/api/**',async route=>{
+      const req=route.request(),path=new URL(req.url()).pathname,body=req.postDataJSON()||{};
+      if(path==='/api/operations/actions')actions.push(body.capabilityId);
+      const {__status,...json}=reply(path,req.method(),body,Date.now(),fixture);
+      await route.fulfill({status:__status||200,json});
+    });
+    await page.goto(url);
+    await page.getByRole('group',{name:'Course tab',exact:true}).getByRole('button',{name:/Xerox course overview/}).click();
+    await page.getByLabel(/What would you like to achieve/).fill('Take the quiz and submit the assessment.');
+    const start=page.getByRole('button',{name:'Start',exact:true});
+    const approval=page.getByRole('dialog',{name:'Allow Vitriol to submit the assessment?'});
+    await start.click();
+    await expect(approval).toContainText('Xerox course overview');
+    await approval.getByRole('button',{name:'Cancel',exact:true}).click();
+    await expect(approval).toHaveCount(0);
+    expect(actions).toEqual([]);
+    await start.click();
+    await approval.getByRole('button',{name:'Allow assessment',exact:true}).click();
+    await expect.poll(()=>actions.includes('quiz-learn')).toBe(true);
+    expect(actions.slice(0,2)).toEqual(['list-tabs','detect']);
+    await page.close();
+  }
+  console.log('PASS assessment approval remains in Operations, cancellation queues no job, and approval starts the selected quiz.');
+  {
+    const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    const helper=await createRemoteKeys();
+    const jpeg=(await sharp({create:{width:720,height:480,channels:3,background:'#d4d4d8'}}).jpeg().toBuffer()).toString('base64');
+    const geometry={width:720,height:480,dpr:1,scrollX:0,scrollY:0,url:'https://example.invalid/course'};
+    const actions=[];
+    let context,key,manual=false,acknowledgedSeq=0,frameSeq=0;
+    await page.route('**/api/operations/remote*',async route=>{
+      if(route.request().method()==='GET')return route.fulfill({status:503});
+      const {helperId,sessionId,clientId,action,publicKey,command}=route.request().postDataJSON();
+      if(action==='open'){
+        context={helperId,sessionId,clientId};
+        key=await deriveRemoteKey(helper.privateKey,publicKey);
+      }
+      if(action==='control')manual=true;
+      if(action==='input'){
+        actions.push(await openRemote(key,context,'input',command,acknowledgedSeq));
+        acknowledgedSeq=command.seq;
+      }
+      const now=Date.now();
+      const frame=await sealRemote(key,context,'frame',++frameSeq,{
+        frameId:`frame-${frameSeq}`,tabId:'course',capturedAt:now,jpeg,geometry,tabs:[{id:'course',title:'Course'}],
+      },now);
+      await route.fulfill({json:{helperKey:helper.publicKey,serverNow:now,manual,reserved:manual,acknowledgedSeq,frame}});
+    });
+    await page.goto(url+'/course-browser-test');
+    await page.getByRole('button',{name:'Take control'}).tap();
+    const keyboard=page.getByRole('button',{name:'Open VM keyboard'});
+    await expect(keyboard).toBeVisible();
+    const view=page.getByRole('img',{name:'Live view of the VM browser'});
+    const box=await view.boundingBox();
+    expect(box.width).toBeLessThanOrEqual(390);
+    const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2);
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-50}]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await expect.poll(()=>actions[0]?.type).toBe('scroll');
+    expect(actions[0].y).toBeGreaterThan(50);
+    await expect(page.getByRole('button',{name:'Refresh',exact:true})).toBeEnabled();
+    await view.tap();
+    await expect.poll(()=>actions[1]?.type).toBe('tap');
+    await keyboard.tap();
+    await expect(page.getByRole('textbox',{name:'Type into the VM browser'})).toBeFocused();
+    await page.keyboard.insertText('Mobile input');
+    await expect.poll(()=>actions[2]?.text).toBe('Mobile input');
+    await page.close();
+  }
+  console.log('PASS phone-width VM viewer sends encrypted touch scroll, tap and text input.');
   if(!process.argv.includes('--focus-selection')){
   for(const action of ['idle','click','wheel','key','motion']){
     const page=await browser.newPage({viewport:{width:390,height:844}}),fixture=state();
@@ -436,7 +520,7 @@ try{
   console.log('PASS interrupted runs do not restore an answered question and resume with fresh inspection.');
   for (const [label, intent, goal] of [
     ['Work independently', 'read-and-assess', 'Read the lessons, then take the quiz'],
-    ['Co-ordinate with ChatGPT', 'coordinate', /progress and lesson checklist.*connected Codex chat/],
+    ['Co-ordinate with Codex', 'coordinate', /progress and lesson checklist.*connected Codex chat/],
   ]) {
     const page = await browser.newPage();
     const fixture = state();
@@ -553,14 +637,14 @@ try{
     // User edits are preserved; this fixture now checks default mode goals on a fresh mount.
     await page.reload();
     await select.click();
-    await expect(mode.getByRole('button')).toHaveText(['Work independently','Co-ordinate with ChatGPT','Scrape info with the user']);
+    await expect(mode.getByRole('button')).toHaveText(['Work independently','Co-ordinate with Codex','Scrape info with the user']);
     await goal.fill('Complete the course');
     await expect(page.getByRole('button',{name:'Start',exact:true})).toBeDisabled();
     await page.getByRole('button',{name:'Read and take the quiz',exact:true}).click();
     await expect(page.getByRole('button',{name:'Start',exact:true})).toBeEnabled();
     await page.reload();
     await select.click();
-    await mode.getByRole('button',{name:'Co-ordinate with ChatGPT',exact:true}).click();
+    await mode.getByRole('button',{name:'Co-ordinate with Codex',exact:true}).click();
     await expect(goal).toHaveValue(/lesson checklist.*Xerox course overview/);
     await mode.getByRole('button',{name:'Work independently',exact:true}).click();
     await expect(goal).toHaveValue(/Read the course material/);
@@ -607,7 +691,7 @@ try{
     await page.clock.fastForward(46_000);
     expect(fixture.refreshes).toBe(before);
     await expect(goal).toHaveValue('Read this course overview and ask me before continuing.');
-    await mode.getByRole('button',{name:'Co-ordinate with ChatGPT',exact:true}).click();
+    await mode.getByRole('button',{name:'Co-ordinate with Codex',exact:true}).click();
     await expect(goal).toHaveValue('Read this course overview and ask me before continuing.');
     await mode.getByRole('button',{name:'Work independently',exact:true}).click();
     await expect(mode.getByRole('button',{name:'Work independently',exact:true})).toBeFocused();
@@ -619,7 +703,7 @@ try{
     await page.getByRole('button',{name:'Start',exact:true}).click();
     await expect(page.getByText('This page is a quiz.',{exact:false})).toBeVisible();
     await page.getByText('Course and goal',{exact:true}).click();
-    await mode.getByRole('button',{name:'Co-ordinate with ChatGPT',exact:true}).click();
+    await mode.getByRole('button',{name:'Co-ordinate with Codex',exact:true}).click();
     await expect(page.getByText('This page is a quiz.',{exact:false})).toHaveCount(0);
     await mode.getByRole('button',{name:'Work independently',exact:true}).click();
     await expect(page.getByText('This page is a quiz.',{exact:false})).toHaveCount(0);
