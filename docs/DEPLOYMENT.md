@@ -393,8 +393,9 @@ observation, and the helper validates the reply before acting.
 
 Reading and passive recording use the same VM browser. Normal quiz actions
 require explicit task approval. The Linux package is updated through the
-VM service. To recover Windows, restore the pre-cutover Vercel deployment
-and start the original paired Windows helper. For an ongoing rollback,
+VM service. To recover Windows, stop only `vitriol-linux-pilot.service`,
+restore the pre-cutover Vercel deployment, and start the original paired
+Windows helper. For an ongoing rollback,
 remove the production pin before building another Windows-enabled release.
 Preserve the original helper pairing, browser profile and account history.
 
