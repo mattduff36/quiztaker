@@ -10,6 +10,10 @@ Propose each newly discovered idea to the owner and record their decision before
   an authenticated WebSocket relay. Evaluate WebRTC if screenshots still
   dominate latency. Preserve encryption, exclusive manual control,
   stale-target checks and outbound-only VM access.
+  Two NETGEAR wheel gestures took 7.9 and 9.1 seconds before the batch
+  and 8.7 and 8.8 seconds afterward. Shorter polling intervals did not
+  show a meaningful improvement. Measure the command and frame legs
+  separately before replacing the polling relay with a push connection.
 - Reading-only guard: NETGEAR publishes lessons and assessments in the same
   module list. Prevent read mode from opening quiz routes, selecting
   assessment tabs or entering answers, even if a lesson is nearby.
@@ -22,6 +26,11 @@ Propose each newly discovered idea to the owner and record their decision before
 - Browser restart: after updating the helper, an old connected tab snapshot
   can hide Start browser even when the online helper reports Chromium is
   offline. Use the current offline signal to offer browser recovery.
+
+Production verification: the Start browser button recovered Chromium, the
+tab refresh returned the signed-in NETGEAR course, and the guidebook action
+reported that the download started. Reading-only assessment checks passed
+in fixtures. The live test opened no quizzes or assessments.
 
 ## Shipped in helper/site 1.0.21 on 3 November 2026
 
