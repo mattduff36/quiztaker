@@ -1,5 +1,11 @@
 # Hosted deployment and helper operations
 
+## Release branch
+
+Use the original checkout on local `main`. Run the release checks there and
+push `main` to deploy directly to production. Vercel automatic Git deployments
+are enabled for `main` only.
+
 ## End-of-session reliability 1.0.52 (18 November 2026)
 
 No database migration. Helper 1.0.52 reconciles passive browser metadata with
