@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { classifyOutcome, deriveHelperSecret, linuxPilotAllowsCapability, signJob, verifyJob } from '../dist/index.js';
 
-test('Linux pilot requires an explicitly read-only learner and excludes course completion capabilities', () => {
+test('Linux helper requires explicit assessment approval and excludes direct course completion', () => {
   assert.equal(linuxPilotAllowsCapability('list-tabs'), true);
   assert.equal(linuxPilotAllowsCapability('learn-capture'), true);
   assert.equal(linuxPilotAllowsCapability('quiz-learn', { mode: 'read' }), true);
