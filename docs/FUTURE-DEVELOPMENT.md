@@ -12,8 +12,10 @@ Propose each newly discovered idea to the owner and record their decision before
   stale-target checks and outbound-only VM access.
   Two NETGEAR wheel gestures took 7.9 and 9.1 seconds before the batch
   and 8.7 and 8.8 seconds afterward. Shorter polling intervals did not
-  show a meaningful improvement. Measure the command and frame legs
-  separately before replacing the polling relay with a push connection.
+  show a meaningful improvement. The production event stream and London
+  relay reduced six NETGEAR wheel samples to 0.83–1.86 seconds, with a
+  1.16 second median. A course-outline toggle appeared in 1.44 seconds.
+  The VM and viewer both used their persistent connections for the test.
 - Reading-only guard: NETGEAR publishes lessons and assessments in the same
   module list. Prevent read mode from opening quiz routes, selecting
   assessment tabs or entering answers, even if a lesson is nearby.
