@@ -414,8 +414,7 @@ function OperationsSession(props:{helperId:string}) {
   const savedBatch = previousBatch?.input?.batch;
   const lastBatchResult = (previousBatch?.result as {result?:{batchResult?:{completed:number;total:number;blocked?:string}}}|undefined)?.result?.batchResult;
   const canResumeBatch = Boolean(savedBatch && ['failed','cancelled','helper-offline','awaiting-input'].includes(previousBatch?.status ?? '')
-    && selected && previousBatch?.input?.target?.targetId === selected.targetId
-    && previousBatch.input.target.fingerprint === selected.fingerprint);
+    && selected && previousBatch?.input?.target?.fingerprint === selected.fingerprint);
 
   useEffect(() => {
     setSelectedTitles([]);
@@ -437,10 +436,12 @@ function OperationsSession(props:{helperId:string}) {
     const mode = allowBatchAssessment ? 'quiz' : 'read';
     if (resuming && !window.confirm('Check the VM browser first. If a module or quiz is still open, finish or resume it there. Continue from this roster?')) return;
     if (allowBatchAssessment && !window.confirm(`Allow Vitriol to answer and submit assessments in these selected items?\n\n${titles.join('\n')}`)) return;
+    const resumeConversation = resuming && previousBatch?.input?.target?.browserSessionId === targetInput.browserSessionId
+      ? previousBatch?.input?.conversationId : undefined;
     void run('quiz-learn', {
       capabilityId:'quiz-learn',target:targetInput,batch:{kind,titles},mode,
       ...(allowBatchAssessment ? {assessmentApproved:true,intent:'read-and-assess'} : {}),
-      ...(resuming && previousBatch?.input?.conversationId ? {conversationId:previousBatch.input.conversationId} : {newConversation:true}),
+      ...(resumeConversation ? {conversationId:resumeConversation} : {newConversation:true}),
       objective: 'Work through the selected roster items in order and verify each result in the portal.',
     }, false);
   }
