@@ -89,6 +89,7 @@ interface ContextResponse {
   captures?: Array<{ id: string; title: string; fingerprint: string | null }>;
   activeJob?: { id: string; status: string; stopping?: boolean; capability_id?: string; input?: { target?: { targetId?: string; browserSessionId?: string; fingerprint?: string }; batch?: {kind:'certification' | 'class'; titles:string[]} }; outcome?: { verified?: boolean; status?: string; operatorResolution?: {result: 'completed' | 'failed'; requestedAt: string; resolvedAt?: string} }; diagnosis?: Diagnosis | null; output_url?: string; result?: unknown } | null;
   latestTask?: ContextResponse['activeJob'];
+  latestBatch?: {status:string; input?: NonNullable<ContextResponse['activeJob']>['input'] & {conversationId?:string}; result?:unknown} | null;
   parityEnabled?: boolean;
   learnerEnabled?: boolean;
   helperUpdate?: {
@@ -409,7 +410,7 @@ function OperationsSession(props:{helperId:string}) {
   const runnable = rosterItems.filter((item) => !item.isBlocked && !/^(?:Successful|Completed(?: Successfully)?)$/i.test(item.status ?? ''));
   const rosterCurrent = Boolean(selected?.cdpTargetId && session?.roster?.url === selected.url && session.roster.cdpTargetId === selected.cdpTargetId);
   const previewReady = rosterCurrent && selected?.targetId === previewTarget;
-  const previousBatch = context?.latestTask;
+  const previousBatch = context?.latestBatch;
   const savedBatch = previousBatch?.input?.batch;
   const lastBatchResult = (previousBatch?.result as {result?:{batchResult?:{completed:number;total:number;blocked?:string}}}|undefined)?.result?.batchResult;
   const canResumeBatch = Boolean(savedBatch && ['failed','cancelled','helper-offline','awaiting-input'].includes(previousBatch?.status ?? '')
@@ -439,6 +440,7 @@ function OperationsSession(props:{helperId:string}) {
     void run('quiz-learn', {
       capabilityId:'quiz-learn',target:targetInput,batch:{kind,titles},mode,
       ...(allowBatchAssessment ? {assessmentApproved:true,intent:'read-and-assess'} : {}),
+      ...(resuming && previousBatch?.input?.conversationId ? {conversationId:previousBatch.input.conversationId} : {newConversation:true}),
       objective: 'Work through the selected roster items in order and verify each result in the portal.',
     }, false);
   }

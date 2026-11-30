@@ -56,7 +56,7 @@ export async function GET() {
   const helperId = String(helper.id);
   await enforceOperatorIdle(user.id,helperId);
   await recoverHelperJobs(user.id, helperId);
-  const [session, recentUrls, activeJob, captures, activity, latestTask] = await Promise.all([
+  const [session, recentUrls, activeJob, captures, activity, latestTask, latestBatch] = await Promise.all([
     queryOne(
       `select id, revision, cdp_connected, tabs, roster, detection, updated_at,browser_change_token
        from browser_sessions
@@ -81,6 +81,11 @@ export async function GET() {
     ),
     readOperatorActivity(user.id,helperId),
     readLatestTask(user.id,helperId),
+    vmHelperId() ? queryOne(
+      `select id, status, input, result from jobs where user_id=$1 and helper_id=$2
+       and capability_id='quiz-learn' and input ? 'batch' order by created_at desc, id desc limit 1`,
+      [user.id,helperId],
+    ) : null,
   ]);
   const release = vmHelperId() ? null : await getLatestHelperRelease().catch(() => null);
   const helperUpdate = describeHelperUpdate({
@@ -106,6 +111,7 @@ export async function GET() {
     recentUrls,
     activeJob,
     latestTask,
+    latestBatch,
     captures,
     parityEnabled: parityEnabled(),
     ...llm,
