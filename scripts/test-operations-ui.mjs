@@ -256,6 +256,17 @@ try{
     await page.goto(url+'/embedded-browser-test');
     const address=page.getByRole('textbox',{name:'VM address'});
     await expect(address).toBeEditable();
+    for(const width of [320,390,1280]){
+      await page.setViewportSize({width,height:800});
+      await expect(view).toBeVisible();
+      const frameBox=await view.boundingBox();
+      expect(frameBox.height).toBeGreaterThan(60);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect(page.getByRole('button',{name:'Close VM tab'})).toBeHidden();
+      await page.getByLabel('Browser options').click();
+      await expect(page.getByRole('button',{name:'Close VM tab'})).toBeVisible();
+      await page.getByLabel('Browser options').click();
+    }
     await address.fill('example.invalid/new-course');
     await page.getByRole('button',{name:'Go to address'}).click();
     await expect.poll(()=>actions.find(action=>action.type==='navigate')?.url).toBe('https://example.invalid/new-course');

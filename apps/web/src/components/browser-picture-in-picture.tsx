@@ -1,10 +1,10 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {PictureInPicture2} from 'lucide-react';
+
 
 type PipVideo=HTMLVideoElement&{webkitSupportsPresentationMode?:(mode:string)=>boolean;webkitSetPresentationMode?:(mode:string)=>void;webkitPresentationMode?:string};
 /** A local video of decrypted preview frames; no recording or extra media service. */
-export function BrowserPictureInPicture(props:{jpeg:string;controlsHidden?:boolean;disabled:boolean;onOpen?:()=>void}) {
+export function BrowserPictureInPicture(props:{jpeg:string;formId:string;disabled:boolean;onOpen?:()=>void}) {
   const canvas=useRef<HTMLCanvasElement>(null),video=useRef<PipVideo>(null);
   const [ready,setReady]=useState(false),[message,setMessage]=useState('');
   const supported=useRef(false);
@@ -45,11 +45,9 @@ export function BrowserPictureInPicture(props:{jpeg:string;controlsHidden?:boole
       setMessage('');props.onOpen?.();
     }catch{setMessage('This browser cannot open a system pop-out. Use Float preview to keep it beside your task.');}
   }
-  return <div className={props.controlsHidden?'hidden':'space-y-2 border-t border-slate-200 p-4 sm:px-6'}>
+  return <form id={props.formId} onSubmit={event=>{event.preventDefault();if(!ready){setMessage('System pop-out is unavailable in this browser.');return;}void open();}}>
     <canvas ref={canvas} className="hidden"/>
     <video ref={video} muted playsInline autoPlay aria-hidden="true" className="pointer-events-none fixed h-px w-px opacity-0"/>
-    {ready?<button type="button" disabled={props.disabled} onClick={()=>void open()} className="inline-flex min-h-11 items-center gap-2 rounded-md border border-slate-300 px-4 text-sm font-semibold disabled:opacity-40"><PictureInPicture2 className="size-4" aria-hidden="true"/>System pop-out</button>:null}
-    <p className="text-xs leading-5 text-slate-600">Float preview stays beside your task. A system pop-out is available in supported browsers; iPhone may pause updates when you switch apps.</p>
     {message?<p role="status" className="text-sm text-slate-700">{message}</p>:null}
-  </div>;
+  </form>;
 }

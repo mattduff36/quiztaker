@@ -1,7 +1,7 @@
 'use client';
-import { useEffect,useEffectEvent,useRef,useState,type PointerEvent } from 'react';
+import { useId,useEffect,useEffectEvent,useRef,useState,type PointerEvent } from 'react';
 import {browserStage,browserStageLabel,type BrowserLifecycle,type BrowserStage,type BrowserIntent} from '@/lib/browser-lifecycle';
-import { LoaderCircle,RefreshCw,Hand,Eye,ArrowDown,ArrowUp,ArrowLeft,ArrowRight,Send,Minimize2,Maximize2,ExternalLink,Square,X,Keyboard } from 'lucide-react';
+import { LoaderCircle,RefreshCw,Hand,PictureInPicture2,Ellipsis,ArrowLeft,ArrowRight,Minimize2,Maximize2,ExternalLink,Square,X,Keyboard } from 'lucide-react';
 import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,safeRemoteUrl,sameRemoteGeometry,REMOTE_KEYS,REMOTE_VIEWPORT_LIMITS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
 import { readJsonResponse } from '@/lib/operations-readiness';
 import { BrowserPictureInPicture } from './browser-picture-in-picture';
@@ -20,6 +20,7 @@ function browserPoint(frame:RemoteFrame,image:HTMLImageElement,x:number,y:number
 }
 
 export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifecycle;onStage?:(stage:BrowserStage,imageAt:number|null)=>void;onDiscover?:()=>void;selectedCdpTargetId?:string;onManual?:()=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canCloseTab?:boolean;canPopOut?:boolean;responsive?:boolean;fitLargeViewport?:boolean}) {
+  const pipFormId=useId();
   const [receivedFrame,setFrame]=useState<RemoteFrame|null>(null);
   const [intent,setIntent]=useState<BrowserIntent|null>(null);
   const firstImage=useRef<{operation:string|null;time:number|null}>({operation:null,time:null});
@@ -36,7 +37,6 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
   const [error,setError]=useState('');
   const [actionError,setActionError]=useState('');
   const [closingTab,setClosingTab]=useState<{id:string;title:string;url:string}|null>(null);
-  const [text,setText]=useState('');
   const [pending,setPending]=useState(false);
   const [commandSeq,setCommandSeq]=useState(0);
   const [reconnect,setReconnect]=useState(0);
@@ -120,7 +120,7 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
         if(value.browserClosed||changing){setClosingTab(null);
           queue.current=[];preferred.current=undefined;lastViewedTab.current=null;selectedTab.current=null;
           pointerStart.current=null;minimumFrame.current=0;resizeAttempt.current={key:'',count:0};
-          setFrame(null);setText('');setAddress(null);setScrollDraft(null);setUncertain(false);
+          setFrame(null);setAddress(null);setScrollDraft(null);setUncertain(false);
           setActionError('');setCommandSeq(0);
         }
         if(value.helperKey&&!current.key)current.key=await deriveRemoteKey(current.privateKey,value.helperKey);
@@ -201,7 +201,7 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
     window.addEventListener('pagehide',leaving);
     return()=>{
       disposed=true;mounted.current=false;clearTimeout(timer);events?.close();window.removeEventListener('pagehide',leaving);
-      endpoint.current=null;setText('');
+      endpoint.current=null;
       // A failed close cannot leave control indefinite: both viewer and lease expire in 15s.
       if(current)void request(current.context,'close',{},true).catch(()=>{});
     };
@@ -264,7 +264,6 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
       await request(current.context,action.type==='select-tab'?'view-tab':'input',{command});
       if(endpoint.current!==current)return;
       if(action.type==='select-tab'&&notify){selectedTab.current=action.targetId;lastViewedTab.current=action.targetId;}
-      if(action.type==='type')setText('');
     }catch(cause){if(endpoint.current===current){setUncertain(true);setActionError(cause instanceof Error?cause.message:'Input was not confirmed. Reconnect and inspect before retrying.');}}
     finally{if(endpoint.current===current){inputLock.current=false;if(mounted.current)setPending(false);}}
   }
@@ -304,7 +303,7 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
   },[frame?.geometry.scrollY,relay.manual,scrollDraft,uncertain]);
   const wheel=useEffectEvent((event:WheelEvent)=>{
     const image=imageRef.current;
-    if(!props.fullPage||!image||!frame||!fresh||!relay.manual||event.ctrlKey||event.metaKey)return;
+    if(!image||!frame||!fresh||!relay.manual||event.ctrlKey||event.metaKey)return;
     event.preventDefault();
     const scale=event.deltaMode===1?24:event.deltaMode===2?frame.geometry.height:1;
     enqueue({type:'scroll',x:clampWheel(event.deltaX*scale),y:clampWheel(event.deltaY*scale),at:browserPoint(frame,image,event.clientX,event.clientY)});
@@ -312,11 +311,11 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
   const hasFrame=Boolean(frame);
   useEffect(()=>{
     const image=imageRef.current;
-    if(!props.fullPage||!image)return;
+    if(!image)return;
     const onWheel=(event:WheelEvent)=>wheel(event);
     image.addEventListener('wheel',onWheel,{passive:false});
     return()=>image.removeEventListener('wheel',onWheel);
-  },[props.fullPage,hasFrame]);
+  },[props.floating,hasFrame]);
   useEffect(()=>{
     const canvas=canvasRef.current;
     if(!props.responsive||!canvas){setViewerSize(null);return;}
@@ -388,7 +387,7 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
     if(pointerStart.current?.pointer===event.pointerId)pointerStart.current=null;
   }
   const button='inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-40';
-  const tool='grid size-10 shrink-0 place-items-center rounded-md text-slate-700 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-35';
+  const tool='grid size-11 sm:size-10 shrink-0 place-items-center rounded-md text-slate-700 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-35';
   const popOutHref=frame?.tabId?`/course-browser?tab=${encodeURIComponent(frame.tabId)}`:'/course-browser';
   const closeTab = props.canCloseTab && frame ? (closingTab ? <div role="group" aria-label="Confirm VM tab closure" className="flex flex-wrap items-center gap-2">
     <span>Close “{closingTab.title}” on the VM? Your local viewer will stay open.</span>
@@ -413,7 +412,8 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
           <input aria-label="VM address" value={frame?(address??frame.geometry.url):''} onChange={event=>setAddress(event.target.value)} onKeyDown={event=>{if(event.key==='Escape')setAddress(null);}} readOnly={!relay.manual||!frame} maxLength={4000} spellCheck={false} autoComplete="off" className="min-h-10 min-w-0 flex-1 rounded-l-md px-3 font-mono text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-cyan-700 sm:text-sm"/>
           <button type="submit" aria-label="Go to address" title="Go to address" disabled={!canInput||!address?.trim()} className={tool}><ArrowRight className="size-4"/></button>
         </form>;
-  if(props.fullPage) return <section aria-label="Course browser" data-relay-transport={relay.transport} className="flex h-full min-h-0 flex-col">
+  return <section aria-label="Course browser" data-relay-transport={relay.transport} className={props.fullPage?"flex h-full min-h-0 flex-col":props.floating?"fixed bottom-4 right-3 z-40 w-[min(340px,calc(100vw-24px))] overflow-hidden rounded-xl border bg-white shadow-lg":"flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-300 bg-white"}>
+    {props.floating?<><header className="flex items-center justify-between px-3 py-1"><h2 id="remote-browser-heading" className="text-sm font-semibold">Live course browser</h2><div className="flex"><button type="button" aria-label="Expand browser preview" onClick={props.onExpand} className="grid min-h-11 min-w-11 place-items-center"><Maximize2 className="size-4"/></button><button type="button" aria-label="Close browser preview" onClick={props.onClose} className="grid min-h-11 min-w-11 place-items-center"><X className="size-4"/></button></div></header>{frame?<button type="button" onClick={props.onExpand} aria-label="Open full browser view" className="block w-full bg-slate-950"><img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live course browser preview" className="mx-auto max-h-[32vh] w-auto max-w-full"/></button>:<p className="p-3 text-sm">{emptyMessage}</p>}<p role="status" className="px-3 py-2 text-xs text-slate-600">{relay.browserClosed?'VM browser closed':!visible?'Preview paused while this app is in the background.':!fresh?'Waiting for a fresh image…':'View only · tap to expand'}</p></>:<>
     <header className="shrink-0 border-b border-slate-400 bg-slate-100 px-2 py-2 sm:px-4">
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         <div aria-label="Browser navigation" className="flex">
@@ -430,13 +430,22 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
         {frame&&relay.manual&&<button type="button" aria-label="Open VM keyboard" title="Open VM keyboard" onClick={()=>keyboardRef.current?.focus({preventScroll:true})} className={tool}><Keyboard className="size-4"/></button>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-slate-700">
-        {closeTab}
+        {!props.fullPage && <details className="relative">
+          <summary aria-label="Browser options" title="Browser options" className={tool+" cursor-pointer list-none"}><Ellipsis className="size-5"/></summary>
+          <div className="absolute left-0 top-full z-20 grid w-44 rounded-md border bg-white p-1 shadow-lg">
+            {props.onFloat && <button type="button" onClick={()=>void minimize()} className="flex min-h-11 items-center gap-2 px-2"><Minimize2 className="size-4"/>Float preview</button>}
+            {props.canPopOut && <a href={popOutHref} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-2 px-2"><ExternalLink className="size-4"/>Open in new tab</a>}
+            <button type="submit" form={pipFormId} disabled={(!relay.shared&&Boolean(relay.reserved||relay.manual))||!fresh} className="flex min-h-11 items-center gap-2 px-2"><PictureInPicture2 className="size-4"/>System pop-out</button>
+            {closeTab}
+          </div>
+        </details>}
+        {props.fullPage && closeTab}
         {frame&&<label className="flex max-w-full items-center gap-2 font-semibold">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-8 min-w-0 max-w-[min(440px,65vw)] truncate rounded border border-slate-300 bg-white px-2 font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>}
         {discovery}
-        <p role="status" hidden={stage==='discovering'}>{error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.status?.includes('not confirmed')||relay.status==='Download started on the VM.'?relay.status:!frame?emptyMessage:relay.manual?'Click the page to type. F2 returns to the toolbar.':relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
+        <p role="status" hidden={stage==='discovering'}>{error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.status?.includes('not confirmed')||relay.status==='Download started on the VM.'?relay.status:!frame?emptyMessage:relay.manual?<><span className="sm:hidden">Tap the keyboard icon to type.</span><span className="hidden sm:inline">Click the page to type. F2 returns to the toolbar.</span></>:relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
       </div>
     </header>
-    <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden bg-slate-950 focus-within:ring-2 focus-within:ring-inset focus-within:ring-cyan-400" style={{containerType:'size'}}>
+    <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden bg-slate-950 focus-within:ring-2 focus-within:ring-inset focus-within:ring-cyan-400" style={{containerType:'size',...(!props.fullPage && {flex:'none',aspectRatio:frame?frame.geometry.width/frame.geometry.height:16/9})}}>
       {frame?<img ref={imageRef} src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live view of the VM browser" draggable={false}
         className={`absolute inset-0 m-auto h-auto max-h-full max-w-full select-none ${relay.manual?'touch-none cursor-default':''}`}
         style={{width:`min(100cqw, calc(100cqh * ${frame.geometry.width/frame.geometry.height}))`}}
@@ -460,44 +469,7 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
           style={{writingMode:'vertical-lr',direction:'ltr',height:'calc(100% - 8px)'}} disabled={!fresh||uncertain||fittingViewport}
           onChange={event=>{const y=event.currentTarget.valueAsNumber;setScrollDraft(y);enqueue({type:'scroll-to',y});}}/>}
     </div>
-  </section>;
-  return <section aria-labelledby="remote-browser-heading" className={props.floating?'fixed bottom-4 right-3 z-40 w-[min(340px,calc(100vw-24px))] overflow-hidden rounded-xl border border-slate-500 bg-white shadow-lg':'min-w-0 overflow-hidden rounded-xl border border-slate-300 bg-white'}>
-    {props.floating?<><header className="flex items-center justify-between px-3 py-1"><h2 id="remote-browser-heading" className="text-sm font-semibold">Live course browser</h2><div className="flex"><button type="button" aria-label="Expand browser preview" onClick={props.onExpand} className="grid min-h-11 min-w-11 place-items-center"><Maximize2 className="size-4"/></button><button type="button" aria-label="Close browser preview" onClick={props.onClose} className="grid min-h-11 min-w-11 place-items-center"><X className="size-4"/></button></div></header>{frame?<button type="button" onClick={props.onExpand} aria-label="Open full browser view" className="block w-full bg-slate-950"><img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live course browser preview" className="mx-auto max-h-[32vh] w-auto max-w-full"/></button>:<p className="p-3 text-sm">{emptyMessage}</p>}<p role="status" className="px-3 py-2 text-xs text-slate-600">{relay.browserClosed?'VM browser closed':!visible?'Preview paused while this app is in the background.':!fresh?'Waiting for a fresh image…':'View only · tap to expand'}</p></>:<>
-    <header className="space-y-3 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="remote-browser-heading" className="text-xl font-semibold text-slate-950">Course browser</h2><span role="status" className="flex items-center gap-2 text-sm font-semibold text-cyan-900">{relay.manual?<Hand className="size-4" aria-hidden="true"/>:<Eye className="size-4" aria-hidden="true"/>}{relay.shared?'Shared browser':relay.manual?'You have manual control':relay.reserved?'Waiting for automation to stop':'View only'}</span></div>
-      <p className="max-w-2xl text-sm leading-6 text-slate-600">{relay.shared?'You and Vitriol can use this browser together.':'View the helper’s course browser here.'}</p>
-      <div className="flex flex-wrap gap-2">
-        {relay.shared===false&&(relay.reserved?<button type="button" disabled={pending} onClick={()=>void control('release')} className={button}>Release control</button>
-          :<button type="button" disabled={!fresh||pending||relay.controlBlocked===true} onClick={()=>void control('control')} className={button}><Hand className="size-4" aria-hidden="true"/>Take control</button>)}
-        <button type="button" onClick={()=>setReconnect(value=>value+1)} className={button}><RefreshCw className="size-4" aria-hidden="true"/>Reconnect</button>
-        {props.onFloat?<button type="button" disabled={pending} onClick={()=>void minimize()} className={button}><Minimize2 className="size-4" aria-hidden="true"/>Float preview</button>:null}
-        {props.canPopOut?<a href={popOutHref} target="_blank" rel="noopener noreferrer" className={button}><ExternalLink className="size-4" aria-hidden="true"/>Open in new tab</a>:null}
-      </div>
-      {relay.controlBlocked?<p role="status" className="text-sm text-slate-700">Waiting for the helper to release previous control, or another device has control.</p>:null}
-      {actionError?<p role="alert" className="text-sm text-rose-800">{actionError}</p>:null}
-      {uncertain?<p role="alert" className="text-sm text-amber-950">The last action could not be confirmed. Reconnect and inspect the page before trying again. It will not be repeated automatically.</p>:null}
-      {error?<p role="alert" className="text-sm text-rose-800">{error}</p>:<p role="status" className="text-sm text-slate-600">{!visible?'Browser viewer paused while this page is hidden.':relay.status||'Connecting privately to your helper…'}{waiting?' · Waiting for input acknowledgement':''}</p>}
-      {frame&&addressBar}
-      {discovery}
-      {closeTab}
-      {frame?<label className="grid gap-2 text-sm font-semibold text-slate-800">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-12 w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 text-base font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>:null}
-    </header>
-    <div className="min-h-40 bg-slate-950">
-      {/* The image uses its intrinsic aspect ratio; taps map to existing CSS pixels, never device emulation. */}
-      {frame?<img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live view of the selected course browser tab" draggable={false}
-        onPointerDown={startPointer} onPointerCancel={cancelPointer} onPointerUp={endPointer}
-        className={`block h-auto w-full select-none ${relay.manual?'touch-none':''} ${canInput?'cursor-crosshair':'cursor-default'}`}/>:<p className="p-6 text-sm text-slate-200">{emptyMessage}</p>}
-    </div>
-    <div className="space-y-4 p-4 sm:p-6">
-      <div aria-label="Browser navigation" className="flex flex-wrap gap-2"><button type="button" disabled={!canInput} onClick={()=>void input({type:'back'})} className={button}><ArrowLeft className="size-4" aria-hidden="true"/>Back</button><button type="button" disabled={!canInput} onClick={()=>void input({type:'forward'})} className={button}><ArrowRight className="size-4" aria-hidden="true"/>Forward</button><button type="button" disabled={!canInput} onClick={()=>void input({type:'reload'})} className={button}><RefreshCw className="size-4" aria-hidden="true"/>Refresh</button></div>
-      <div className="flex flex-wrap gap-2"><button type="button" disabled={!canInput} onClick={()=>void input({type:'scroll',x:0,y:-500})} className={button}><ArrowUp className="size-4" aria-hidden="true"/>Scroll up</button><button type="button" disabled={!canInput} onClick={()=>void input({type:'scroll',x:0,y:500})} className={button}><ArrowDown className="size-4" aria-hidden="true"/>Scroll down</button><label className="sr-only" htmlFor="remote-key">Send a key</label><select id="remote-key" aria-label="Send a key" disabled={!canInput} value="" onChange={event=>void input({type:'key',key:event.target.value})} className="min-h-11 rounded-md border border-slate-300 bg-white px-3 text-base"><option value="" disabled>Send a key…</option>{REMOTE_KEYS.map(key=><option key={key}>{key}</option>)}</select></div>
-      <form onSubmit={event=>{event.preventDefault();void input({type:'type',text});}} className="space-y-2">
-        <label className="grid gap-2 text-sm font-semibold text-slate-800">Type or paste into the focused browser field<textarea value={text} onChange={event=>setText(event.target.value)} disabled={!relay.manual||!frame} maxLength={4000} rows={2} autoComplete="off" spellCheck={false} className="w-full rounded-md border border-slate-300 bg-white p-3 text-base font-normal"/></label>
-        <button type="submit" disabled={!canInput||!text} className={button}><Send className="size-4" aria-hidden="true"/>Send text</button>
-        <p className="text-xs leading-5 text-slate-600">Frames and input are encrypted between this device and the helper. Text is not saved in the Operations draft. </p>
-      </form>
-    </div>
     </>}
-    {frame?<BrowserPictureInPicture jpeg={frame.jpeg} controlsHidden={props.floating} disabled={(!relay.shared&&Boolean(relay.reserved||relay.manual))||!fresh} onOpen={props.onFloat}/>:null}
+    {!props.fullPage&&frame?<BrowserPictureInPicture jpeg={frame.jpeg} formId={pipFormId} disabled={(!relay.shared&&Boolean(relay.reserved||relay.manual))||!fresh} onOpen={props.onFloat}/>:null}
   </section>;
 }
