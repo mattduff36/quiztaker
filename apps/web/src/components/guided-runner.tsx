@@ -12,13 +12,14 @@ import { readJsonResponse } from '@/lib/operations-readiness';
 import type { ConnectionState } from '@/lib/operations-readiness';
 import type { useSharedOperations } from '@/components/use-shared-operations';
 import {ModalAction} from '@/components/modal-action';
+import { CourseMaterial, type CoursePdfResult } from '@/components/course-material';
 import {GoalInput} from '@/components/goal-input';
 import { defaultOperationsObjective } from '@/lib/operations-shared';
 
 type Tab = { targetId: string; cdpTargetId?: string; index: number; title: string; url: string; fingerprint: string };
 type Session = { id: string; revision: number; tabs: Tab[]; cdp_connected: boolean };
 type Context = { helper: { id: string; is_online: boolean; version: string } | null; session?: Session | null; learnerEnabled?: boolean; activeJob?: { id: string; status: string; capability_id?: string } | null };
-type Job = { diagnosis?: RunDiagnosis | null; id: string; status: string; outcome?: { verified?: boolean; status?: string }; result?: { ok?: boolean; result?: { detection?: GuidedDetection } } };
+type Job = { diagnosis?: RunDiagnosis | null; id: string; status: string; outcome?: { verified?: boolean; status?: string }; result?: { ok?: boolean; result?: { detection?: GuidedDetection } & CoursePdfResult } };
 type Question = { question: string; options?: string[]; next?: string; model?: boolean; targetId?: string; cdpTargetId?: string; sessionId?: string; url?: string; intent?: GuidedLearningMode };
 type CourseMode = 'independent' | 'coordinate' | 'quick';
 function CourseSetup({focused,children}:{focused:boolean;children:ReactNode}) {
@@ -68,6 +69,7 @@ export function GuidedRunner(props: {
   onJob?: (job: {id: string;status: string;capability_id?: string}) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [pdfWorking, setPdfWorking] = useState(false);
   const [finishingRecordingId, setFinishingRecordingId] = useState<string | null>(null);
   const [readyRecordingId, setReadyRecordingId] = useState<string | null>(null);
   const [recordingError, setRecordingError] = useState('');
@@ -236,10 +238,10 @@ export function GuidedRunner(props: {
 
   function checkStopped() { if (stopped.current || !mounted.current || finalized.current || (props.shared&&locked.current&&!props.shared.workflowId())) throw new Error('Task control stopped or expired. Inspect again when you are ready.'); }
 
-  async function freshContext(targetId: string, viewed?:{id:string;url:string}): Promise<{ context: Context; tab: Tab; target: Record<string, unknown> }> {
-    checkStopped();
+  async function freshContext(targetId: string, viewed?:{id:string;url:string}, guard = checkStopped): Promise<{ context: Context; tab: Tab; target: Record<string, unknown> }> {
+    guard();
     const context = await api<Context>('/api/operations/context');
-    checkStopped();
+    guard();
     if (context.helper?.id !== props.helperId || !context.helper.is_online || !context.session?.cdp_connected || context.session.id !== session?.id) throw new Error('The helper or browser session changed or disconnected. Reconnect it, then inspect again.');
     const tab = context.session.tabs.find(item=>viewed ? item.cdpTargetId===viewed.id && item.url===viewed.url : item.targetId===targetId);
     // A viewer can temporarily have no frame during handoff. The helper's live
@@ -250,8 +252,8 @@ export function GuidedRunner(props: {
     return { context, tab, target: { browserSessionId: context.session.id, revision: context.session.revision, targetId: tab.targetId, fingerprint: tab.fingerprint } };
   }
 
-  async function queue(capabilityId: string, target?: Record<string, unknown>, guidance?: string, intent?: GuidedLearningMode, assessmentApproved = false) {
-    checkStopped();
+  async function queue(capabilityId: string, target?: Record<string, unknown>, guidance?: string, intent?: GuidedLearningMode, assessmentApproved = false, resourceId?: string, guard = checkStopped) {
+    guard();
     const learnerInput = {
       mode: assessmentApproved ? 'quiz' : 'read',
       ...(assessmentApproved ? { assessmentApproved: true } : {}),
@@ -261,17 +263,17 @@ export function GuidedRunner(props: {
     };
     const planned = await api<{ plan?: { planId: string }; jobId?: string; waitingForJob?: boolean }>('/api/operations/actions', {
       action: 'plan', helperId: props.helperId, capabilityId,
-      capabilityInput: { capabilityId, ...(target ? { target } : {}), ...(guidance ? { guidance } : {}), ...(capabilityId === 'quiz-learn' ? learnerInput : {}) },
+      capabilityInput: { capabilityId, ...(target ? { target } : {}), ...(guidance ? { guidance } : {}), ...(capabilityId === 'quiz-learn' ? learnerInput : {}), ...(resourceId ? { resourceId } : {}) },
       confirm: true, source: 'auto-detect',
     });
     let jobId = planned.jobId;
     if (!jobId) {
-      checkStopped();
+      guard();
       if (!planned.plan) throw new Error('No plan was returned. Inspect the page again.');
       if (!planned.waitingForJob) await api(`/api/plans/${planned.plan.planId}/confirm`, {}, 'POST');
-      checkStopped();
+      guard();
       for (let attempt=0; attempt<15; attempt+=1) {
-        checkStopped();
+        guard();
         try {
           jobId = (await api<{ jobId: string }>('/api/jobs', { planId: planned.plan.planId })).jobId;
           break;
@@ -290,20 +292,20 @@ export function GuidedRunner(props: {
       freshConversation.current=false;
     }
     // Navigation stops this page's orchestration, not an acknowledged helper job.
-    if (cancellationRequested.current) { await api(`/api/jobs/${jobId}`, undefined, 'DELETE'); checkStopped(); }
-    if (!mounted.current) checkStopped();
+    if (capabilityId !== 'course-pdf' && cancellationRequested.current) { await api(`/api/jobs/${jobId}`, undefined, 'DELETE'); guard(); }
+    if (!mounted.current) guard();
     // An explicit stop can arrive while the queue request is in flight.
-    if (stopped.current) { await api(`/api/jobs/${jobId}`, undefined, 'DELETE'); checkStopped(); }
+    if (capabilityId !== 'course-pdf' && stopped.current) { await api(`/api/jobs/${jobId}`, undefined, 'DELETE'); guard(); }
     props.onJob?.({id:jobId,status:'queued',capability_id:capabilityId});
     return jobId;
   }
 
-  async function waitForJob(id: string, recording = false): Promise<{ job: Job; output: string }> {
+  async function waitForJob(id: string, recording = false, guard = checkStopped): Promise<{ job: Job; output: string }> {
     let reportedStatus = 'queued';
     for (let count = 0; count < (recording ? 7200 : 900); count += 1) {
-      checkStopped();
+      guard();
       const value = await api<{ job: Job; events: Array<{ data?: { text?: string } }> }>(`/api/jobs/${id}`);
-      checkStopped();
+      guard();
       const output = jobOutput(value.events);
       if (mounted.current) setRunOutput(output);
       if (recording && output.includes('QUICK_SCRAPE_READY ')) {
@@ -319,10 +321,30 @@ export function GuidedRunner(props: {
     throw new Error('This run is taking longer than expected. Check its status in Advanced tools before starting another.');
   }
 
+  async function runCoursePdf(resourceId?: string): Promise<CoursePdfResult> {
+    if (!selected || !props.ready || locked.current || busy || props.active || props.paused || props.suspended) {
+      throw new Error('Open the course page and wait for the current task to finish.');
+    }
+    const generation = runGeneration.current;
+    const guard = () => {
+      if (!mounted.current || generation !== runGeneration.current) throw new Error('The course task changed. Check the current page again.');
+    };
+    setPdfWorking(true);
+    try {
+      const fresh = await freshContext(selected.targetId, liveTab ?? undefined, guard);
+      const jobId = await queue('course-pdf', fresh.target, undefined, undefined, false, resourceId, guard);
+      const result = await waitForJob(jobId, false, guard);
+      if (result.job.status !== 'completed' || !result.job.result?.ok || !result.job.result.result) {
+        throw new Error(interruptedRunMessage(result.output, result.job.diagnosis, result.job.result));
+      }
+      return result.job.result.result;
+    } finally { if (mounted.current) setPdfWorking(false); }
+  }
+
   async function start(quickReply?: string, approvedScope?: string) {
     const intent = resolvedIntent;
     const tab = pauseTab || selected;
-    if (locked.current || !tab || !props.ready || props.active || props.paused || props.suspended || (mode !== 'quick' && (!objective.trim() || !intent))) return;
+    if (locked.current || pdfWorking || !tab || !props.ready || props.active || props.paused || props.suspended || (mode !== 'quick' && (!objective.trim() || !intent))) return;
     const requested = intent === 'coordinate' ? independentIntent(objective) : intent;
     const assessmentApproved = mode !== 'quick' && (requested === 'quiz' || requested === 'read-and-assess');
     const approvalScope = JSON.stringify([scopeRef.current, tab.cdpTargetId, tab.url, tab.targetId, tab.fingerprint, mode, intent, objective, quickReply ?? answer]);
@@ -509,7 +531,7 @@ export function GuidedRunner(props: {
   const taskInProgress=busy||jobRunning;
   const recorderStarting=!finishPending&&!recordingReady&&(Boolean(recordingId)||(busy&&mode==='quick'));
   const focused=taskInProgress||Boolean(question);
-  const startControl=(<> {!recordingId && !taskInProgress && (selected || busy || question) && (!question?.model || showReplyField || busy) ? <button type="button" onClick={() => void start()} disabled={!props.ready || !(pauseTab || selected) || (mode !== 'quick' && (!objective.trim() || !resolvedIntent)) || busy || props.active || props.paused || props.suspended || Boolean(question?.model && !answer.trim())} className="inline-flex min-h-11 items-center gap-2 rounded-md bg-slate-950 px-5 py-3 text-sm font-semibold text-white hover:bg-cyan-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 disabled:cursor-not-allowed disabled:opacity-40">{busy ? <LoaderCircle className="size-4 animate-spin" /> : <Play className="size-4" />}{busy ? (mode === 'quick' ? 'Starting recorder…' : 'Working…') : mode === 'quick' ? 'Start recording' : question?.model ? 'Send answer and continue' : question?.next || (recordedStop || stage === 'Run interrupted' ? 'Resume from current page' : 'Start')}</button> : null} </>);
+  const startControl=(<> {!recordingId && !taskInProgress && (selected || busy || question) && (!question?.model || showReplyField || busy) ? <button type="button" onClick={() => void start()} disabled={pdfWorking || !props.ready || !(pauseTab || selected) || (mode !== 'quick' && (!objective.trim() || !resolvedIntent)) || busy || props.active || props.paused || props.suspended || Boolean(question?.model && !answer.trim())} className="inline-flex min-h-11 items-center gap-2 rounded-md bg-slate-950 px-5 py-3 text-sm font-semibold text-white hover:bg-cyan-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 disabled:cursor-not-allowed disabled:opacity-40">{busy ? <LoaderCircle className="size-4 animate-spin" /> : <Play className="size-4" />}{busy ? (mode === 'quick' ? 'Starting recorder…' : 'Working…') : mode === 'quick' ? 'Start recording' : question?.model ? 'Send answer and continue' : question?.next || (recordedStop || stage === 'Run interrupted' ? 'Resume from current page' : 'Start')}</button> : null} </>);
   const guidancePanel=(currentMemory?.id && mode !== 'quick' && !recordingId ? <ModalAction label="Give a hint or steer"><div className="space-y-4">
       <label className="grid gap-2 text-sm font-semibold text-slate-800">Hint or change of direction
         <textarea value={guidance} onChange={(event) => { setGuidance(event.target.value);props.shared?.edit({guidance:event.target.value}); setGuidanceNotice(null); setGuidanceError(null); }} disabled={guidanceSending} maxLength={2000} rows={2} placeholder="Give the assistant a hint or change direction." className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-normal leading-6" />
@@ -594,6 +616,7 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
     </div>
     {!question ? <div className="flex flex-wrap gap-3">{startControl}</div> : null}
     </CourseSetup>
+    {session && <CourseMaterial key={JSON.stringify([session.id, props.shared?.draft.taskResetId, props.taskReset, selected?.cdpTargetId, selected?.url])} helperId={props.helperId} sessionId={session.id} courseAvailable={Boolean(selected && props.ready && !busy && !props.active && !props.paused && !props.suspended)} runCourse={runCoursePdf} />}
     {replyError ? <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{replyError}</p> : null}
     {detachedQuestion ? <section className="space-y-2 border-t border-slate-200 pt-5" aria-live="polite"><h3 className="font-semibold text-slate-950">Earlier assistant question</h3><p className="text-slate-800">{detachedQuestion.question}</p><p className="text-sm text-slate-600">The page has changed. Inspect the intended course page to continue with fresh information.</p></section> : null}
     {question ? <section className="space-y-4 border-t border-slate-200 pt-5" aria-labelledby="assistant-request-title" aria-live="polite">
@@ -602,7 +625,7 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
       <div className="rounded-md border border-cyan-200 bg-cyan-50 px-5 py-4 sm:px-6"><p className="text-base font-semibold leading-7 text-slate-950 sm:text-lg sm:leading-8">{openModuleRequest ? 'Open the quiz question or module you want to work on in the helper browser. Then return here and resume.' : question.question}</p></div>
       {question.model ? <>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-2">
-          {replies.map((option) => <button key={option} type="button" disabled={!props.ready || busy || props.active || props.paused || props.suspended} onClick={() => void start(option)} className="min-h-11 rounded-md bg-slate-950 px-4 py-3 text-left text-sm font-semibold text-white hover:bg-cyan-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 disabled:opacity-40">{option}</button>)}
+          {replies.map((option) => <button key={option} type="button" disabled={pdfWorking || !props.ready || busy || props.active || props.paused || props.suspended} onClick={() => void start(option)} className="min-h-11 rounded-md bg-slate-950 px-4 py-3 text-left text-sm font-semibold text-white hover:bg-cyan-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 disabled:opacity-40">{option}</button>)}
           {!showReplyField ? <button type="button" onClick={() => setCustomReply(true)} className="min-h-11 rounded-md px-1 text-sm font-medium text-slate-600 underline decoration-slate-300 underline-offset-4 transition-colors hover:text-cyan-800 hover:decoration-cyan-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700">Write a different reply</button> : null}
         </div>
         {showReplyField ? <><label className="grid gap-2 text-sm font-medium text-slate-950">Your reply<textarea autoFocus={customReply} value={answer} maxLength={1400} onChange={(event) => {setAnswer(event.target.value);props.shared?.edit({answer:event.target.value});}} className="min-h-24 rounded-md border border-slate-400 bg-white p-3" /></label><p className="text-xs text-cyan-900">Replies may be shared with your AI provider. Do not include passwords or API keys.</p></> : null}

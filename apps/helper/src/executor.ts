@@ -122,7 +122,8 @@ export function startJob(
   const targetArgument = envelope.payload.args.indexOf('--target');
   const selectedTab = targetArgument >= 0
     ? readBrowserSession()?.tabs.find(tab => tab.targetId === envelope.payload.args[targetArgument + 1]) : undefined;
-  const selectedCapture = ['quick-scrape','quiz-learn'].includes(capability.id) ? selectedTab : undefined;
+  const selectedCapture = ['quick-scrape','quiz-learn','course-pdf'].includes(capability.id) ? selectedTab : undefined;
+  if (capability.id === 'course-pdf' && (!selectedCapture?.cdpTargetId || !selectedCapture.url)) throw new Error('Select an open course tab.');
   const isolatedBatch = process.platform === 'linux' && capability.id === 'quiz-learn' && Boolean(envelope.payload.input?.batch);
   if (capability.id === 'quick-scrape' && !selectedCapture?.url) throw new Error('The selected course tab is no longer available.');
   const child = spawn(process.env.QUIZTAKER_NODE_PATH || process.execPath, [
@@ -168,6 +169,7 @@ export function startJob(
   const capturedPages: string[] = [];
   let pendingLine = '';
   let recordingResult = '';
+  let coursePdfOutput = '';
   let capturedCount = 0;
   function readRecordingLines(chunk: string) {
     pendingLine += chunk;
@@ -206,6 +208,10 @@ export function startJob(
       }
     }
     child.stdout.on('data', (value: Buffer) => {
+      if (capability.id === 'course-pdf') {
+        if (coursePdfOutput.length < 1_500_000) coursePdfOutput += decoder.write(value);
+        return;
+      }
       if (capability.id === 'quick-scrape') { readRecordingLines(decoder.write(value)); return; }
       if (capability.id === 'quiz-learn') { readLearnerOutput(decoder.write(value)); return; }
       reportOutput(value.toString());
@@ -232,7 +238,7 @@ export function startJob(
         void emit('stderr', {text});
       }
       const event = isCancelled ? 'cancelled' : code === 0 ? 'completed' : 'failed';
-      const result = structuredResult(capability.id, output, code);
+      const result = structuredResult(capability.id, capability.id === 'course-pdf' ? coursePdfOutput + decoder.end() : output, code);
       const data = isCancelled
         ? { requestedAt: new Date().toISOString(), code, output, result, ...(code !== rawCode ? {rawCode} : {}) }
         : { code, output, result, ...(code !== rawCode ? {rawCode} : {}) };

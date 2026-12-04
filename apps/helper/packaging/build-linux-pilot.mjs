@@ -13,7 +13,7 @@ const rootPackage = JSON.parse(await readFile(resolve(repository, 'package.json'
 const automationFiles = [
   'start-cdp-browser.js', 'pw-close-browser.js', 'pw-open-url.js', 'pw-list-tabs.js',
   'pw-cdp-check.js', 'pw-detect.js', 'pw-tab-inspect.js', 'pw-learn-capture.js', 'pw-learn-quiz.js',
-  'pw-quick-scrape.js', 'pw-cert-status.js', 'pw-fit-tab.js', 'lib',
+  'pw-quick-scrape.js', 'pw-course-pdf.js', 'pw-cert-status.js', 'pw-fit-tab.js', 'lib',
 ];
 await Promise.all([
   ...automationFiles.map(name => cp(resolve(repository, name), resolve(automation, name), { recursive: true, errorOnExist: true, force: false })),

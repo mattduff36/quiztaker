@@ -54,6 +54,18 @@ test('derives stable signed args and rejects stale targets', () => {
   assert.throws(() => assertFreshTarget({ target }, { ...session, revision: 9 }), /stale/);
 });
 
+test('course PDF discovery and import require a current target and an observed-file identifier', () => {
+  const id = 'a'.repeat(64);
+  const capabilityId = 'course-pdf';
+  for (const invalid of [{resourceId:id}, {target,url:'https://example.com/private.pdf'}, {target,resourceId:'../private.pdf'}]) {
+    assert.equal(validateCapabilityInput(capabilityId,{capabilityId,...invalid}).ok,false);
+  }
+  const lookup = validateCapabilityInput(capabilityId,{capabilityId,target});
+  assert.equal(lookup.ok,true);
+  const extraction = validateCapabilityInput(capabilityId,{capabilityId,target,resourceId:id});
+  assert.deepEqual(extraction.args,[...lookup.args,'--resource',id]);
+});
+
 test('quiz-learn accepts only a current browser target', () => {
   const rejected = validateCapabilityInput('quiz-learn', {
     capabilityId: 'quiz-learn',

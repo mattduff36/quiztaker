@@ -1,3 +1,4 @@
+import { readRelevantPages, withPageExcerpts } from '@/lib/task-material';
 import { storedLearnerPolicy } from '@quiztaker/core';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -166,7 +167,14 @@ export async function POST(
     text: `Tool feedback: ${vision ? 'One screenshot is attached to this request.' : 'Screenshot omitted because the configured assistant connection does not accept images. Use the observed text and controls, or ask for guidance.'}\n${textSnapshot.text ?? ''}`,
     ...(vision ? { image } : {}),
   } : snapshot;
-  const composed = composeLearnerSnapshot(currentView, retained);
+  const queryText = incoming.question?.stem || [
+    storedGuidance.guidance, retained?.objective, retained?.history.filter(entry => entry.role === 'user').at(-1)?.text,
+    incoming.title, incoming.text?.slice(0,1500), instructions,
+  ].filter(Boolean).join(' ');
+  const pages = job.browser_session_id && queryText ? await readRelevantPages({
+    userId:helper.userId,helperId:helper.helperId,sessionId:job.browser_session_id,
+  },jobId,queryText) : [];
+  const composed = withPageExcerpts(composeLearnerSnapshot(currentView, retained),pages);
   const modelSnapshot = withStandingInstructions(playerKnowledge ? withPlayerKnowledge(composed, playerKnowledge) : composed, instructions);
   const perCourseSteps = Math.min(LEARNER_MAX_STEPS, Number(job.constraints?.maxSteps ?? LEARNER_MAX_STEPS));
   const maxSteps = Math.min(400, perCourseSteps * (job.input?.batch?.titles?.length || 1));

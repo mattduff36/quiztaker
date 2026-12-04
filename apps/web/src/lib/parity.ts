@@ -8,7 +8,7 @@ const blockedWhenDisabled = new Set([
   'tab-inspect',
   'cdp-check',
   'quick-scrape',
-  'quick-scrape',
+  'course-pdf',
   'quiz-learn',
 ]);
 

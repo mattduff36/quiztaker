@@ -26,7 +26,7 @@ import{AppShell}from ${JSON.stringify(join(root,'apps/web/src/components/app-she
 import{RemoteBrowserView}from ${JSON.stringify(join(root,'apps/web/src/components/remote-browser.tsx').replaceAll('\\','/'))};
 function Fixture(){const[away,setAway]=React.useState(false);if(location.pathname==='/embedded-browser-test')return <RemoteBrowserView helperId="${helperId}" canCloseTab/>;if(location.pathname==='/course-browser-test')return <main className="h-dvh overflow-hidden"><RemoteBrowserView helperId="${helperId}" canCloseTab fullPage/></main>;return <AppShell email="operator@example.invalid"><div className="fixture">{location.pathname==='/setup-test'?<><HelperOnboarding download={{status:'unavailable',url:null}} connection={{state:'not-paired'}}/><RevokeHelperButton helperId="${helperId}"/><ReviewList reviews={[{id:'review-1',type:'test',title:'Review example',detail:'Review this item',next_action:'Retry the page',created_at:new Date().toISOString()}]}/></>:away?<p>Another page</p>:<><button onClick={()=>setAway(true)}>Navigate fixture away</button><OperationsClient helperId="${helperId}"/></>}</div></AppShell>};createRoot(document.getElementById('root')!).render(<Fixture/>);`);
 await writeFile(join(temp,'navigation.ts'),`export const useRouter=()=>({refresh:()=>{}}); export const usePathname=()=>location.pathname;`);
-await build({plugins:[{name:'test-router',setup(build){build.onResolve({filter:/^next\/navigation$/},()=>({path:join(temp,'navigation.ts')}));}}],entryPoints:[join(temp,'entry.tsx')],outfile:join(temp,'app.js'),bundle:true,format:'iife',platform:'browser',jsx:'automatic',tsconfig:join(root,'apps/web/tsconfig.json'),define:{'process.env.NODE_ENV':'"test"','process.env':'{}'}});
+await build({plugins:[{name:'test-router',setup(build){build.onResolve({filter:/^next\/navigation$/},()=>({path:join(temp,'navigation.ts')}));}}],entryPoints:[join(temp,'entry.tsx')],outfile:join(temp,'app.js'),bundle:true,format:'iife',platform:'browser',jsx:'automatic',tsconfig:join(root,'apps/web/tsconfig.json'),define:{'import.meta.url':'location.href','process.env.NODE_ENV':'"test"','process.env':'{}'}});
 const css=await postcss([tailwind({base:join(root,'apps/web')})]).process(await readFile(join(root,'apps/web/src/app/globals.css'),'utf8'),{from:join(root,'apps/web/src/app/globals.css')});
 await writeFile(join(temp,'app.css'),css.css+'\n:root{--font-plex:Arial}body{margin:0}.fixture{max-width:1120px;margin:auto;padding:24px}');
 
@@ -91,6 +91,9 @@ let servedState=state();
 const server=createServer(async(req,res)=>{
   try{
     if(req.url.startsWith('/api/')){let text='';for await(const chunk of req)text+=chunk;const result=reply(req.url,req.method,text?JSON.parse(text):{},Date.now(),servedState);res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(result));return;}
+    if(req.url==='/pdfjs-dist/legacy/build/pdf.worker.min.mjs'){
+      res.writeHead(200,{'content-type':'text/javascript'});res.end(await readFile(join(root,'node_modules',req.url.slice(1))));return;
+    }
     if(req.url==='/app.js'||req.url==='/app.css'){res.writeHead(200,{'content-type':req.url.endsWith('.js')?'text/javascript':'text/css'});res.end(await readFile(join(temp,req.url.slice(1))));return;}
     res.writeHead(200,{'content-type':'text/html'});res.end('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"><title>Vitriol Operations verification</title></head><body><div id="root"></div><script src="/app.js"></script></body></html>');
   }catch(error){res.writeHead(500);res.end(String(error));}
@@ -103,6 +106,42 @@ const url=`http://127.0.0.1:${server.address().port}`;
 const browser=await chromium.launch({channel:'chrome',headless:true});
 let passed=false;
 try{
+  {
+    const page = await browser.newPage(), fixture = state(), docs = [];
+    let upload, selectedId;
+    const resource = {id:'a'.repeat(64),title:'Course guide'};
+    await page.route('**/api/**', async route => {
+      const req = route.request(), path = new URL(req.url()).pathname, body = req.postDataJSON() || {};
+      if (path === '/api/operations/material') {
+        if (req.method()==='POST') {
+          upload=body; docs.push({id:'upload',title:body.title,pageCount:body.pages.length});
+          return route.fulfill({json:{document:docs[0]}});
+        }
+        return route.fulfill({json:{documents:docs}});
+      }
+      const {__status,...json}=reply(path,req.method(),body,Date.now(),fixture);
+      if (body.capabilityId==='course-pdf') {
+        selectedId=body.capabilityInput.resourceId;
+        const result=selectedId?{title:resource.title,importedPages:2,pageCount:2}:{resources:[resource]};
+        fixture.jobs.get(json.jobId).result={ok:true,result};
+      }
+      return route.fulfill({status:__status||200,json});
+    });
+    await page.goto(url);
+    await page.getByRole('group',{name:'Course tab',exact:true}).getByRole('button',{name:/Xerox course overview/}).click();
+    await page.getByText('Add PDF study material',{exact:true}).click();
+    const sheet=await browser.newPage();
+    await sheet.setContent('<p>First fixture page</p><p style="break-before:page">Second fixture page</p>');
+    await page.locator('input[type=file]').setInputFiles({name:'study.pdf',mimeType:'application/pdf',buffer:await sheet.pdf()});
+    await expect(page.getByText('Saved study.pdf. Read text on 2 of 2 pages.')).toBeVisible();
+    expect(upload.pages).toEqual(['First fixture page','Second fixture page']);
+    await page.getByRole('button',{name:'Find PDFs on course page'}).click();
+    await page.getByRole('button',{name:'Import Course guide'}).click();
+    await expect(page.getByText('Saved Course guide. Read text on 2 of 2 pages.')).toBeVisible();
+    expect(selectedId).toBe(resource.id);
+    await sheet.close(); await page.close();
+    console.log('PASS PDF study material extracts uploads with original page numbers and imports the selected course resource.');
+  }
   for(const viewport of [{width:1365,height:1000},{width:390,height:844}])for(const failRefresh of [false,true]){
     const page=await browser.newPage({viewport}),fixture=state(),actions=[];
     fixture.blocked=true;

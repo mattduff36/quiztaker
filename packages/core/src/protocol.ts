@@ -92,6 +92,14 @@ export function validateCapabilityInput(
     case 'tab-inspect':
     case 'slickquiz-solve':
       return argsForTarget(input.target);
+    case 'course-pdf': {
+      if (input.url !== undefined) return { ok: false, error: 'Choose a file observed on the selected course page.' };
+      const target = argsForTarget(input.target);
+      if (!target.ok || input.resourceId == null) return target;
+      if (typeof input.resourceId !== 'string' || !/^[0-9a-f]{64}$/.test(input.resourceId))
+        return { ok: false, error: 'Choose a valid course PDF resource.' };
+      return { ok: true, args: [...target.args, '--resource', input.resourceId] };
+    }
     case 'detect':
     case 'cert-status':
     case 'learn-capture':

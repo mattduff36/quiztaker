@@ -1,3 +1,4 @@
+import { importedDocument, publicPdfResult, saveDocument } from '@/lib/task-material';
 import {armTaskFollowup,cancelTaskFollowup} from '@/lib/task-followup';
 import { saveQuickScrapeMaterial } from '@/lib/learner-memory';
 import { createHash, randomUUID } from 'node:crypto';
@@ -172,6 +173,8 @@ export async function recordJobEvent(
   if (['completed', 'failed', 'cancelled', 'helper-offline', 'awaiting-input'].includes(job.status)) return;
 
   const eventData = { ...input.data };
+  const coursePdf = job.capability_id === 'course-pdf';
+  if (coursePdf && eventData.result) eventData.result = publicPdfResult(eventData.result);
   let output = typeof eventData.output === 'string' ? eventData.output : '';
   delete eventData.output;
   const isOutputEvent = input.event === 'stdout' || input.event === 'stderr';
@@ -219,12 +222,12 @@ export async function recordJobEvent(
     eventData.code = code;
     if (code !== rawCode) eventData.rawCode = rawCode;
   }
-  const outcome = input.event === 'cancelled'
+  let outcome = input.event === 'cancelled'
     ? { outcome: 'cancelled' as const, verified: false, status: 'cancelled' }
     : classifyOutcome({ script: job.script, code, output });
   const waitingForUser = outcome.status === 'needs-user-input';
-  const diagnosis = waitingForUser ? null : diagnoseRun({ script: job.script, code, output, outcome });
-  const status = input.event === 'completed' && outcome.outcome === 'success' && outcome.verified
+  let diagnosis = waitingForUser ? null : diagnoseRun({ script: job.script, code, output, outcome });
+  let status = input.event === 'completed' && outcome.outcome === 'success' && outcome.verified
     ? 'completed'
     : input.event === 'cancelled' ? 'cancelled' : waitingForUser ? 'awaiting-input' : 'failed';
   const plan = await readOne<{
@@ -236,7 +239,7 @@ export async function recordJobEvent(
     'select label, targets, input, browser_session_id from plans where id = $1 and user_id = $2',
     [job.plan_id, job.user_id],
   );
-  const probeOnly = ['list-tabs', 'cdp-check', 'cert-status', 'detect', 'cert-dry-run', 'tab-inspect', 'fit-tab', 'start-browser', 'close-browser', 'open-url', 'learn-capture', 'quick-scrape'].includes(job.capability_id);
+  const probeOnly = ['list-tabs', 'cdp-check', 'cert-status', 'detect', 'cert-dry-run', 'tab-inspect', 'fit-tab', 'start-browser', 'close-browser', 'open-url', 'learn-capture', 'quick-scrape', 'course-pdf'].includes(job.capability_id);
   const ingested = await transaction(async (sql) => {
   const locked = await sql<{ status: string }>(
     // No job key changes here. FOR UPDATE would block heartbeat's FK KEY SHARE
@@ -245,12 +248,37 @@ export async function recordJobEvent(
     [jobId, helperId, userId],
   );
   if (!locked[0] || ['completed', 'failed', 'cancelled', 'helper-offline', 'awaiting-input'].includes(locked[0].status)) return false;
+  if (coursePdf && status === 'completed') {
+    const summary = publicPdfResult(input.data.result);
+    const selected = job.input?.resourceId;
+    const document = importedDocument(input.data.result);
+    let reason = '';
+    if (selected) {
+      if (!document || !summary.ok || summary.result.resourceId !== selected) {
+        reason = 'The helper returned an incomplete PDF. Select the document again.';
+      } else {
+        await sql('select id from helpers where id=$1 and user_id=$2 for no key update',[helperId,userId]);
+        const saved = plan?.browser_session_id && await saveDocument({userId,helperId,sessionId:plan.browser_session_id},document,sql,jobId);
+        if (!saved) reason = 'The course task or browser session changed before the PDF was saved. Select it again in the current task.';
+      }
+    } else if (!summary.ok || !summary.result.resources) {
+      reason = 'The helper could not read the course PDF list. Check the course page and try again.';
+    }
+    if (reason) {
+      status = 'failed';
+      outcome = {outcome:'failure',verified:false,status:'pdf-import-failed',failureSignature:'pdf-import-failed'};
+      diagnosis = diagnoseRun({script:job.script,code,output,outcome});
+      if (diagnosis) diagnosis.likelyCause.explanation = reason;
+      eventData.result = {...summary,ok:false};
+      eventData.error = reason;
+    }
+  }
   const artifact = await storeJobOutput(userId, jobId, output);
   await sql(
     `insert into job_events (user_id, job_id, sequence, event, data, occurred_at)
      values ($1, $2, $3, $4, $5::jsonb, $6)
      on conflict (job_id, sequence) do nothing`,
-    [userId, jobId, input.sequence, input.event, JSON.stringify(eventData), input.occurredAt],
+    [userId, jobId, input.sequence, status === 'failed' ? 'failed' : input.event, JSON.stringify(eventData), input.occurredAt],
   );
   await sql(
     `update jobs
@@ -283,6 +311,7 @@ export async function recordJobEvent(
       planBrowserSessionId: plan?.browser_session_id,
     })
     : null;
+
   if (job.capability_id === 'quick-scrape' && plan?.browser_session_id) {
     await saveQuickScrapeMaterial({userId,helperId,browserSessionId:plan.browser_session_id},output,sql);
   }
@@ -332,17 +361,17 @@ export async function recordJobEvent(
       [userId, helperId, jobId, artifact.url, artifact.pathname, 'text/plain; charset=utf-8', artifact.size, artifact.hash],
     );
   }
-  if (input.data.result && typeof input.data.result === 'object') {
+  if (eventData.result && typeof eventData.result === 'object') {
     await sql(
       'update jobs set result = $2::jsonb where id = $1',
-      [jobId, JSON.stringify(input.data.result)],
+      [jobId, JSON.stringify(eventData.result)],
     );
     await applyStructuredResult({
       userId,
       helperId,
       jobId,
       capabilityId: job.capability_id,
-      result: input.data.result as Record<string, unknown>,
+      result: eventData.result as Record<string, unknown>,
     }, sql);
   }
   await armTaskFollowup(sql,{id:jobId,user_id:userId,helper_id:helperId,capability_id:job.capability_id,status,outcome});

@@ -7,6 +7,10 @@ export function structuredResult(
   code: number | null,
 ): Record<string, unknown> {
   const parsed = parseJson(output);
+  if (capabilityId === 'course-pdf') {
+    const valid = Boolean(parsed && typeof parsed === 'object' && ('resources' in parsed || 'pages' in parsed));
+    return {...resultEnvelope(capabilityId, code === 0 && valid, valid ? parsed as Record<string,unknown> : {})};
+  }
   if (capabilityId === 'list-tabs' && Array.isArray(parsed)) {
     const browserSession = replaceBrowserSession(parsed as Array<{ idx?: number; title?: string; url?: string; hasFocus?: boolean }>);
     return { ...resultEnvelope(capabilityId, code === 0, { browserSession }) };
