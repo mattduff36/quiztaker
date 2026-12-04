@@ -1,4 +1,4 @@
-import { createRemoteKeys, deriveRemoteKey, openRemote, sealRemote, type RemoteContext, type RemoteInput, type SealedRemote } from '@quiztaker/core/remote';
+import { createRemoteKeys, deriveRemoteKey, openRemote, sealRemote, type RemoteContext, type RemoteFrame, type RemoteInput, type SealedRemote } from '@quiztaker/core/remote';
 import { RemoteBrowser } from './remote-browser.js';
 export type RemoteExchange={sessions:Array<{sessionId:string;clientId:string;viewerKey:string;shared?:boolean;reserved:boolean;manual:boolean;command:(SealedRemote&{viewOnly?:boolean})|null;leaseUntil:number}>;manualReserved:boolean;leaseUntil?:number};
 type Update={sessionId:string;publicKey:string;frame?:SealedRemote;ack?:number;status?:string};
@@ -57,6 +57,7 @@ export class RemoteBroker {
       this.watchWhileViewed(live.size>0);
       for(const id of this.endpoints.keys())if(!live.has(id))this.endpoints.delete(id);
       if(!live.size)this.browser.clear();
+      let captured:RemoteFrame|undefined;
       for(const session of result.sessions) {
         let endpoint=this.endpoints.get(session.sessionId);
         if(!endpoint) {
@@ -66,6 +67,7 @@ export class RemoteBroker {
           this.endpoints.set(session.sessionId,endpoint);
         }
         if(session.command) {
+          captured=undefined;
           let fitting=false;
           try {
             const command=await openRemote<RemoteInput>(endpoint.key,endpoint.context,'input',session.command,endpoint.inputSeq);
@@ -86,7 +88,10 @@ export class RemoteBroker {
         }
         const update:Update={sessionId:session.sessionId,publicKey:endpoint.publicKey,ack:endpoint.ack,status:endpoint.status};
         try {
-          const frame=await this.browser.frame(session.manual);
+          // Both viewers see the same VM. Capture once until a command changes
+          // the scene; leases and encryption remain specific to each session.
+          captured??=await this.browser.frame(session.manual);
+          const frame={...captured,manual:session.manual};
           if(this.stopped)return;
           update.frame=await sealRemote(endpoint.key,endpoint.context,'frame',++endpoint.frameSeq,frame);
         }catch {update.status='Course browser unavailable or changing. Retrying; no window settings were changed.';}

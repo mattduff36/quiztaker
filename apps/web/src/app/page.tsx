@@ -35,7 +35,7 @@ export default async function Home() {
 
   return (
     <AppShell email={user.email}>
-      <PageFrame title="Operations" compact>
+      <PageFrame title="Operations" compact fluid>
         {!helper ? (
           vmHelperId() ? <p role="status">The VM helper is unavailable.</p> : <HelperWelcome helper={null}/>
         ) : (

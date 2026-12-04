@@ -117,7 +117,13 @@ export function interruptedRunMessage(output: string, diagnosis?: RunDiagnosis |
   const reason = recordedFailureReason(output, savedResult);
   const recorded = learnerStopMessage(output, reason);
   if (recorded) return recorded;
-  if (typeof reason === 'string' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+){1,12}$/.test(reason)) {
+  if (reason === 'learner-error') {
+    if (/session (?:has )?expired|sign[ -]?in required/i.test(output)) return 'The course session expired. Sign in in the course browser and reopen the lesson from My Training.';
+    if (/player closed|tab index is not open|target closed|browser.*disconnect/i.test(output)) return 'Vitriol lost the course player. Reopen the lesson and resume from the current page.';
+    if (/target changed|target is stale|not attached/i.test(output)) return 'The course changed before Vitriol could use the selected control. Resume from the page now showing in the browser.';
+    if (/provider|api key|quota|rate limit/i.test(output)) return 'The AI provider could not complete the request. Check the provider status in Settings.';
+  }
+  if (typeof reason === 'string' && reason !== 'learner-error' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+){1,12}$/.test(reason)) {
     return `The helper reported ${reason.replaceAll('-', ' ')}.`;
   }
   const cause = diagnosis?.likelyCause;

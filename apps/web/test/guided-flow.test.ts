@@ -128,4 +128,7 @@ test('the normal task card explains an interruption using evidence from the job'
   assert.match(interruptedRunMessage('AUTOMATION_RESULT {"failures":[{"reason":"browser-disconnected"}]}', {likelyCause:{label:'Unknown'}}), /browser disconnected/);
   assert.match(interruptedRunMessage('', null, {result:{failures:[{reason:'browser-disconnected'}]}}), /browser disconnected/);
   assert.match(interruptedRunMessage(''), /did not record a specific cause/);
+  const genericFailure = {result:{failures:[{reason:'learner-error'}]}};
+  assert.match(interruptedRunMessage('Learner target changed', null, genericFailure), /course changed/);
+  assert.match(interruptedRunMessage('', {likelyCause:{explanation:'The helper disconnected.'}}, genericFailure), /helper disconnected/);
 });

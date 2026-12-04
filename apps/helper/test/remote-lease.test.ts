@@ -2,6 +2,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {RemoteBroker} from '../src/remote.js';
 import type {RemoteBrowser} from '../src/remote-browser.js';
+import {createRemoteKeys,deriveRemoteKey,openRemote,type RemoteFrame} from '@quiztaker/core/remote';
+import type {RemoteExchangeInput} from '../src/remote.js';
+
+test('two viewers receive separately encrypted frames from one capture',{timeout:5000},async()=>{
+  const viewers=await Promise.all([createRemoteKeys(),createRemoteKeys()]);
+  const sessions=viewers.map((viewer,i)=>({sessionId:'session'+i,clientId:'viewer'+i,viewerKey:viewer.publicKey,
+    manual:i===0,reserved:false,command:null,leaseUntil:Date.now()+10000}));
+  let captures=0;
+  const browser={async frame(){captures++;return {frameId:'shared-image',tabId:'tab',jpeg:'fixture',geometry:{width:800,height:600,dpr:1,scrollX:0,scrollY:0,url:'about:blank'},tabs:[],capturedAt:Date.now(),manual:false};},
+    clear(){},async resetViewport(){}} as unknown as RemoteBrowser;
+  let receive!:(updates:RemoteExchangeInput['updates'])=>void;
+  const delivered=new Promise<RemoteExchangeInput['updates']>(resolve=>{receive=resolve;});
+  const broker=new RemoteBroker('helper',async({updates})=>{
+    if(updates.length){receive(updates);return {sessions:[],manualReserved:false};}
+    return {sessions,manualReserved:false};
+  },()=>true,()=>{},browser);
+  try{
+    broker.start();
+    const updates=await delivered;
+    assert.equal(captures,1);assert.equal(updates.length,2);
+    for(const [i,update] of updates.entries()){
+      const key=await deriveRemoteKey(viewers[i]!.privateKey,update.publicKey);
+      const context={helperId:'helper',sessionId:update.sessionId,clientId:sessions[i]!.clientId};
+      const frame=await openRemote<RemoteFrame>(key,context,'frame',update.frame!,0);
+      assert.equal(frame.frameId,'shared-image');assert.equal(frame.manual,sessions[i]!.manual);
+    }
+  }finally{broker.stop();}
+});
 
 test('an event wake gives the helper another exchange without waiting for its next poll',async()=>{
   let wake:()=>void=()=>{};

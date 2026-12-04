@@ -37,6 +37,7 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
   },[props.helperId]);
   const [relay,setRelay]=useState<Relay>({});
   const [error,setError]=useState('');
+  const [signInRequired,setSignInRequired]=useState(false);
   const [actionError,setActionError]=useState('');
   const [closingTab,setClosingTab]=useState<{id:string;title:string;url:string}|null>(null);
   const [pending,setPending]=useState(false);
@@ -88,6 +89,10 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
   async function request(context:RemoteContext,action:string,extra:Record<string,unknown>={},keepalive=false) {
     const response=await fetch('/api/operations/remote',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',keepalive,
       ...(!keepalive?{signal:AbortSignal.timeout(10_000)}:{}),body:JSON.stringify({...context,action,...extra})});
+    if(response.status===401 && !keepalive && endpoint.current?.context===context){
+      setSignInRequired(true);
+      throw new Error('Your Vitriol sign-in has expired.');
+    }
     const value=await readJsonResponse<Relay>(response,'Private browser connection unavailable. Reconnect to retry.');
     if(endpoint.current?.context===context && typeof value.serverNow==='number' && Number.isSafeInteger(value.serverNow)) {
       serverClock.current={epoch:value.serverNow,receivedAt:performance.now()};
@@ -188,7 +193,7 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
       }
     }
     async function open() {
-      if(!visible)return;
+      if(!visible||signInRequired)return;
       preferred.current??=lastViewedTab.current??undefined;
       try{
         const keys=await createRemoteKeys();
@@ -223,7 +228,7 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
       // A failed close cannot leave control indefinite: both viewer and lease expire in 15s.
       if(current)void request(current.context,'close',{},true).catch(()=>{});
     };
-  },[props.helperId,reconnect,visible]);
+  },[props.helperId,reconnect,visible,signInRequired]);
   const lifecycle=props.lifecycle&&(!relay.lifecycle||Date.parse(props.lifecycle.requestedAt)>Date.parse(relay.lifecycle.requestedAt))?props.lifecycle:relay.lifecycle;
   const relayClosed=relay.browserClosed===true&&(!lifecycle||!relay.lifecycle||lifecycle.id===relay.lifecycle.id);
   const image=visible&&!error&&!relayClosed&&receivedFrame&&relayNow()-receivedFrame.capturedAt<8000
@@ -422,6 +427,10 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
     const tab=frame.tabs.find(item=>item.id===frame.tabId);
     if(tab)setClosingTab({id:tab.id,title:tab.title||'Untitled tab',url:frame.geometry.url});
   }}>Close VM tab</button>) : null;
+  if(signInRequired)return <section aria-label="Course browser" className="grid min-h-40 place-content-center gap-3 rounded-xl bg-slate-950 p-6 text-center text-white">
+    <p role="alert">Your Vitriol sign-in has expired. Sign in to reconnect the course browser.</p>
+    <a href="/sign-in" className="justify-self-center rounded border px-4 py-2 font-semibold">Sign in to Vitriol</a>
+  </section>;
   if(!frame && (props.canCloseTab||lifecycle||intent||relay.browserClosed)) {
     const progressing=['starting','connecting','closing','disconnected'].includes(stage);
     return <section aria-label="Course browser" className={props.fullPage?'grid h-full place-content-center gap-3 bg-slate-950 p-6 text-white':'grid min-h-40 place-content-center gap-3 rounded-xl bg-slate-950 p-6 text-white'}>
@@ -464,12 +473,12 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
           </div>
         </details>}
         {props.fullPage && closeTab}
-        {frame&&<label className="flex max-w-full items-center gap-2 font-semibold">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-8 min-w-0 max-w-[min(440px,65vw)] truncate rounded border border-slate-300 bg-white px-2 font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>}
+        {frame&&<label className="flex max-w-full items-center gap-2 font-semibold">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-8 min-w-0 max-w-[min(440px,65vw)] truncate rounded border border-slate-300 bg-white px-2 font-normal">{frame.tabs.map((tab,index)=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}{frame.tabs.some(other=>other.id!==tab.id&&other.title===tab.title)?` · tab ${index+1}`:''}</option>)}</select></label>}
         {discovery}
         <p role="status" hidden={stage==='discovering'}>{error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.status?.includes('not confirmed')||relay.status==='Download started on the VM.'?relay.status:!frame?emptyMessage:relay.manual?<><span className="sm:hidden">Tap the keyboard icon to type.</span><span className="hidden sm:inline">Click the page to type. F2 returns to the toolbar.</span></>:relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
       </div>
     </header>
-    <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden bg-slate-950 focus-within:ring-2 focus-within:ring-inset focus-within:ring-cyan-400" style={{containerType:'size',...(!props.fullPage && {flex:'none',aspectRatio:frame?frame.geometry.width/frame.geometry.height:16/9})}}>
+    <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden bg-slate-950 focus-within:ring-2 focus-within:ring-inset focus-within:ring-cyan-400" style={{containerType:'size',...(!props.fullPage && {flex:'none',aspectRatio:frame?frame.geometry.width/frame.geometry.height:16/9,maxHeight:'max(16rem, calc(100dvh - 12rem))'})}}>
       {frame?<img ref={imageRef} src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live view of the VM browser" draggable={false}
         className={`absolute inset-0 m-auto h-auto max-h-full max-w-full select-none ${relay.manual?'touch-none cursor-default':''}`}
         style={{width:`min(100cqw, calc(100cqh * ${frame.geometry.width/frame.geometry.height}))`}}

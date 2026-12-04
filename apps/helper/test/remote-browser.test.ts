@@ -129,6 +129,27 @@ test('starting and reconnecting a viewer keep the course ahead of incidental bla
   }finally{await browser.close();}
 });
 
+test('nested player popups follow the selected launcher between viewer frames',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try{
+    const context=await browser.newContext();
+    await context.route('https://course.invalid/**',route=>route.fulfill({contentType:'text/html',body:'<title>Course</title>'}));
+    const roster=await context.newPage();await roster.goto('https://course.invalid/roster');
+    const adapter=new RemoteBrowser('http://127.0.0.1:1',browser);
+    await adapter.frame(true);
+    const launching=roster.waitForEvent('popup');
+    await roster.evaluate(()=>{window.open('https://course.invalid/launcher');});
+    const launcher=await launching;
+    const playing=launcher.waitForEvent('popup');
+    await launcher.evaluate(()=>{window.open('https://course.invalid/player');});
+    await playing;
+    const deadline=Date.now()+3000;
+    let frame=await adapter.frame(true);
+    while(!frame.geometry.url.endsWith('/player')&&Date.now()<deadline)frame=await adapter.frame(true);
+    assert.equal(frame.geometry.url,'https://course.invalid/player');
+  }finally{await browser.close();}
+});
+
 test('manual viewer matches a portrait viewport and restores the native VM viewport on release',async()=>{
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try{

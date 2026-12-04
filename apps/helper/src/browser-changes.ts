@@ -22,14 +22,14 @@ export class BrowserChanges {
       const address=new URL(version.webSocketDebuggerUrl||'');
       if(address.protocol!=='ws:'||!['127.0.0.1','localhost'].includes(address.hostname)||Number(address.port)!==this.port)throw Error('Unexpected local browser endpoint');
       const socket=new WebSocket(address.href);this.socket=socket;this.targets.clear();
-      const opening=setTimeout(()=>{if(socket.readyState===WebSocket.CONNECTING){socket.close();clear();}},3000);
+      const opening=setTimeout(()=>{if(socket.readyState===WebSocket.CONNECTING){clear();socket.close();}},3000);
       socket.addEventListener('open',()=>{clearTimeout(opening);socket.send(JSON.stringify({id:1,method:'Target.setDiscoverTargets',params:{discover:true}}));this.reconcile(socket);});
       socket.addEventListener('message',event=>{
         try{const value=JSON.parse(String(event.data));const info=value.params?.targetInfo as Target|undefined;
           if(this.socket!==socket)return;
           if(this.pending&&value.id===this.pending.id){
             clearTimeout(this.pending.timer);this.pending=null;
-            if(!Array.isArray(value.result?.targetInfos)){socket.close();clear();return;}
+            if(!Array.isArray(value.result?.targetInfos)){clear();socket.close();return;}
             this.targets=new Map(value.result.targetInfos.map((target:Target)=>[target.targetId,target]));
             this.token=browserInventoryToken([...this.targets.values()]);return;
           }
@@ -39,7 +39,9 @@ export class BrowserChanges {
         }catch{/* Malformed local notification never becomes a job. */}
       });
       const clear=()=>{clearTimeout(opening);if(this.socket===socket){if(this.pending)clearTimeout(this.pending.timer);this.pending=null;this.socket=null;this.token='offline';this.targets.clear();}};
-      socket.addEventListener('close',clear);socket.addEventListener('error',()=>{socket.close();clear();});
+      // Node can dispatch error synchronously from close() during a failed handshake.
+      // The transport is already failing. Forget it; the next heartbeat reconnects.
+      socket.addEventListener('close',clear);socket.addEventListener('error',clear);
     }catch{this.token='offline';}finally{this.connecting=false;}
   }
   private reconcile(socket:WebSocket){

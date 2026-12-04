@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {BrowserChanges,browserInventoryToken} from '../src/browser-changes';
 import {chromium} from 'playwright';
 import {createServer} from 'node:net';
+import {createServer as createHttpServer} from 'node:http';
+import {once} from 'node:events';
 test('passive inventory token ignores order and non-page targets but detects opening, closing, title and URL changes',()=>{
  const first={targetId:'a',type:'page',url:'https://example.invalid/course',title:'Lesson'};
  const second={targetId:'b',type:'page',url:'https://example.invalid/quiz',title:'Quiz'};
@@ -34,4 +36,26 @@ test('passive local browser target events detect navigation without changing win
 test('closing a monitor prevents a late connection or reconnect',{timeout:5000},async()=>{
  const monitor=new BrowserChanges(1);const pending=monitor.connect();monitor.close();await pending;await monitor.connect();
  assert.equal(monitor.token,'offline');
+});
+
+test('rejected CDP upgrades leave the helper alive and allow a subsequent heartbeat to reconnect',{timeout:5000},async()=>{
+ let upgrades=0;
+ const server=createHttpServer((_req,res)=>{
+  const {port}=server.address() as {port:number};
+  res.end(JSON.stringify({webSocketDebuggerUrl:`ws://127.0.0.1:${port}/cdp`}));
+ });
+ server.on('upgrade',(_req,socket)=>{
+  upgrades++;
+  socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+ });
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ const monitor=new BrowserChanges((server.address() as {port:number}).port);
+ try{
+  const deadline=Date.now()+3000;
+  while(upgrades<2&&Date.now()<deadline){
+   await monitor.connect();
+   await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  assert.ok(upgrades>=2);assert.equal(monitor.token,'offline');
+ }finally{monitor.close();server.closeAllConnections();server.close();}
 });

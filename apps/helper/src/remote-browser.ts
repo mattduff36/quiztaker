@@ -16,7 +16,8 @@ export class RemoteBrowser {
   private browser:Browser|null=null;
   private selected:string|null=null;
   private observed=new WeakSet<Page>();
-  private frames=new Map<string,RemoteFrame>();
+  private frames=new Map<string,Pick<RemoteFrame,'tabId'|'capturedAt'|'geometry'|'tabs'>>();
+  private inventory:CDPSession|null=null;
   private manualViewport: {page:Page;session:CDPSession}|null=null;
   private readonly tabs:BrowserTools;
   private readonly capture:(page:Page,geometry:RemoteGeometry,format:string)=>Promise<Buffer>;
@@ -33,19 +34,18 @@ export class RemoteBrowser {
     if(!this.browser?.isConnected()){
       const {chromium}=require(join(getAutomationRoot(),'node_modules','playwright')) as typeof import('playwright');
       this.browser=await chromium.connectOverCDP(this.endpoint,{timeout:5000});
+      this.inventory=null;
     }
     return this.browser;
   }
   private async geometry(page:Page):Promise<RemoteGeometry> {
     return page.evaluate(()=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,scrollX,scrollY,url:location.href}));
   }
-  async frame(manual:boolean):Promise<RemoteFrame> {
-    const browser=await this.connection();
-    const pages=browser.contexts().flatMap(context=>context.pages());
-    if(!pages.length)throw new Error('No existing course browser tab is open');
-    for(const opener of pages)if(!this.observed.has(opener)) {
-      this.observed.add(opener);
-      opener.on('popup',child=>{void (async()=>{
+  private observePopup(opener:Page, parentFollowed:Promise<void>=Promise.resolve()) {
+    if(this.observed.has(opener))return;
+    this.observed.add(opener);
+    opener.on('popup',child=>{
+      const followed=parentFollowed.then(async()=>{
         const openerId=await this.tabs.browserTargetId(opener);
         if(this.selected!==openerId)return;
         if(!/^https?:/.test(child.url())) {
@@ -54,21 +54,39 @@ export class RemoteBrowser {
         }
         const id=await this.tabs.browserTargetId(child);
         if(this.selected===openerId&&!child.isClosed()){this.selected=id;this.frames.clear();}
-      })().catch(()=>{});});
-    }
-    const tabs=[];
-    for(const page of pages)tabs.push({id:await this.tabs.browserTargetId(page),title:(await page.title()).slice(0,200),url:page.url()});
+      }).catch(()=>{});
+      this.observePopup(child,followed);
+    });
+  }
+  async frame(manual:boolean):Promise<RemoteFrame> {
+    const browser=await this.connection();
+    const pages=browser.contexts().flatMap(context=>context.pages()).filter(page=>!page.isClosed());
+    if(!pages.length)throw new Error('No existing course browser tab is open');
+    for(const opener of pages)this.observePopup(opener);
+    // A background player can be busy or navigating. Read titles from Chromium
+    // once without waiting for JavaScript execution in every renderer.
+    this.inventory??=await browser.newBrowserCDPSession();
+    const {targetInfos}=await this.inventory.send('Target.getTargets');
+    const titles=new Map(targetInfos.map(target=>[target.targetId,target.title]));
+    const tabs=await Promise.all(pages.map(async page=>{
+      const id=await this.tabs.browserTargetId(page);
+      return {id,title:(titles.get(id)??'').slice(0,200),url:page.url()};
+    }));
     if(!tabs.some(tab=>tab.id===this.selected))this.selected=(tabs.find(tab=>/^https?:/.test(tab.url))??tabs[0]!).id;
-    const page=await this.tabs.selectBrowserPage(pages,0,this.selected!);
+    const page=pages[tabs.findIndex(tab=>tab.id===this.selected)]!;
+    const tabId=this.selected!;
     const geometry=await this.geometry(page);
     const pixels=await this.capture(page,geometry,'jpeg');
     const makeJpeg=require(join(getAutomationRoot(),'node_modules','sharp')) as typeof sharp;
-    const jpeg=await makeJpeg(pixels).resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).jpeg({quality:48}).toBuffer();
+    const jpeg=geometry.width<=1600&&geometry.height<=1600&&pixels.length<=480_000
+      ? pixels : await makeJpeg(pixels).resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).jpeg({quality:48}).toBuffer();
     if(jpeg.length>480_000)throw new Error('Browser image exceeds the private relay limit');
     if(!sameRemoteGeometry(geometry,await this.geometry(page)))throw new Error('Browser changed during capture. Retrying.');
     const pageScrollMax=await page.evaluate(()=>Math.min(10_000_000,Math.max(0,(document.scrollingElement?.scrollHeight ?? innerHeight)-innerHeight)));
-    const frame:RemoteFrame={frameId:randomUUID(),tabId:this.selected!,geometry,jpeg:jpeg.toString('base64'),tabs,capturedAt:Date.now(),manual,pageScrollMax};
-    this.frames.set(frame.frameId,frame);
+    // If a popup selected itself during capture, this frame still belongs to
+    // its original tab. The input guard rejects it as soon as selection moves.
+    const frame:RemoteFrame={frameId:randomUUID(),tabId,geometry,jpeg:jpeg.toString('base64'),tabs,capturedAt:Date.now(),manual,pageScrollMax};
+    this.frames.set(frame.frameId,{tabId,geometry,tabs,capturedAt:frame.capturedAt});
     for(const [id,old] of this.frames)if(Date.now()-old.capturedAt>FRAME_REFERENCE_MS || this.frames.size>FRAME_REFERENCE_LIMIT)this.frames.delete(id);
     return frame;
   }

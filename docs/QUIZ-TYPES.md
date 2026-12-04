@@ -799,3 +799,9 @@ single-radio answer-select fallback; and the current labelled evaluation close.
 The certification driver above coordinates ordinary child runs and verifies the
 overview. The offline fixtures establish these contracts; they do not establish
 an unobserved production course completion.
+
+## Extron Audio Principles lesson player
+
+Start or Continue on the Extron My Training lesson roster can open a launcher followed by a Bravais player. Reopening a lesson can leave several tabs with the same title. Follow the player created by the current launch. The Audio Signals slide controls include nested labels, and the review is part of the lesson.
+
+The final slide instructs the learner to use Exit in the bottom-right corner. Check the matching lesson row on My Training after Exit. Complete on that row verifies the lesson. The end slide, a passing review and a previous row marked Complete do not establish that result. An expired player session can return to the roster with the lesson still Incomplete.

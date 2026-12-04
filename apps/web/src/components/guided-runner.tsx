@@ -244,7 +244,7 @@ export function GuidedRunner(props: {
     const tab = context.session.tabs.find(item=>viewed ? item.cdpTargetId===viewed.id && item.url===viewed.url : item.targetId===targetId);
     if(viewed && (latestView.current?.id!==viewed.id || latestView.current.url!==viewed.url || !tab))throw new Error('The VM tab changed. Start again from the page you want to use.');
     if (!tab) throw new Error('The selected tab has closed or changed. Refresh the tab list and choose the course again.');
-    return { context, tab, target: { browserSessionId: context.session.id, revision: context.session.revision, targetId, fingerprint: tab.fingerprint } };
+    return { context, tab, target: { browserSessionId: context.session.id, revision: context.session.revision, targetId: tab.targetId, fingerprint: tab.fingerprint } };
   }
 
   async function queue(capabilityId: string, target?: Record<string, unknown>, guidance?: string, intent?: GuidedLearningMode, assessmentApproved = false) {
@@ -367,7 +367,7 @@ export function GuidedRunner(props: {
         return;
       }
       const detectionRun = await waitForJob(await queue('detect', before.target));
-      if (detectionRun.job.status !== 'completed' || detectionRun.job.result?.ok !== true) throw new Error('The page could not be inspected. Check Output and diagnostics in Advanced tools, then try again.');
+      if (detectionRun.job.status !== 'completed' || detectionRun.job.result?.ok !== true) throw new Error(interruptedRunMessage(detectionRun.output, detectionRun.job.diagnosis, detectionRun.job.result));
       const detection = detectionRun.job.result.result?.detection;
       const fresh = await freshContext(targetId,liveTab??undefined);
       if (!detection || !sameDetectedTarget(detection, fresh.tab) || before.tab.fingerprint !== fresh.tab.fingerprint) throw new Error('The selected page changed during inspection. Inspect it again before continuing.');
@@ -381,7 +381,7 @@ export function GuidedRunner(props: {
         setStage('Learning the page format');
         if (!guidance) {
           const capture = await waitForJob(await queue('learn-capture', fresh.target));
-          if (capture.job.status !== 'completed') throw new Error('The page capture failed. Check Output and diagnostics in Advanced tools.');
+          if (capture.job.status !== 'completed') throw new Error(interruptedRunMessage(capture.output, capture.job.diagnosis, capture.job.result));
         }
         const afterCapture = await freshContext(targetId,liveTab??undefined);
         if (!afterCapture.context.learnerEnabled) { setStage('Connect your AI provider'); setMessage('The page is captured. Add and test your AI connection, then return here to continue learning.'); setSettingsNeeded(true); return; }
@@ -414,7 +414,7 @@ export function GuidedRunner(props: {
         setMessage(interruptedRunMessage(result.output, result.job.diagnosis, result.job.result));
       }
     } catch (error) {
-      if (mounted.current && generation === runGeneration.current && scope === scopeRef.current) { clearPageQuestion(); setStage(stopped.current ? 'Stopped' : 'Run interrupted'); setMessage(error instanceof Error ? error.message : 'The run could not continue. Resume from the current page.'); }
+      if (mounted.current && generation === runGeneration.current && scope === scopeRef.current) { clearPageQuestion(); setStage(stopped.current ? 'Stopped' : 'Run interrupted'); setMessage(error instanceof Error ? (/browser target is stale/i.test(error.message) ? 'The course tab changed during setup. Wait for the lesson to open, then resume from the current page.' : error.message) : 'The run could not continue. Resume from the current page.'); }
     } finally {
       await props.shared?.end();
       if (generation === runGeneration.current || cancellationRequested.current) {
@@ -522,7 +522,7 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
       <div className="flex flex-wrap items-center justify-between gap-4">
         {!question ? <div role="status" aria-live="polite" aria-atomic="true" className="min-w-[140px] flex-1">
           <p className={recordingReady ? 'font-semibold text-red-800' : 'font-semibold text-slate-950'}>{recorderStarting&&<LoaderCircle aria-hidden="true" className="mr-2 inline size-4 motion-safe:animate-spin" />}{finishPending ? 'Saving recording' : recordingReady ? 'Recording' : recorderStarting ? 'Starting recorder…' : props.paused ? 'Waiting for your session to resume' : savedRecording?.folder ? 'Recording saved' : quizResult?.heading || (recordedStop ? (/interrupted/i.test(recordedStop) ? 'Run interrupted' : 'The run needs attention') : props.refreshing ? 'Updating your course tabs' : taskInProgress ? 'Current activity' : stage)}</p>
-          <p className="mt-1 text-sm leading-6 text-slate-600">{finishPending ? 'Keep the course window open while the recording saves.' : recordingReady ? 'You can click through the course now.' : recorderStarting ? 'Wait for Recording before clicking through.' : props.paused ? 'Use Resume session above.' : savedRecording?.folder ? `${savedRecording.pages} page observations · ${savedRecording.frames} frames saved on the helper.` : quizResult?.detail || recordedStop || currentProgress || (!selected ? 'Choose a course tab to start.' : message)}</p>
+          <p className="mt-1 text-sm leading-6 text-slate-600">{finishPending ? 'Keep the course window open while the recording saves.' : recordingReady ? 'You can click through the course now.' : recorderStarting ? 'Wait for Recording before clicking through.' : props.paused ? 'Use Resume session above.' : savedRecording?.folder ? `${savedRecording.pages} page observations · ${savedRecording.frames} frames saved on the helper.` : quizResult?.detail || recordedStop || currentProgress || (!selected ? 'Open the course in the browser to start.' : message)}</p>
     </div> : null}
         <div className="flex flex-wrap items-center gap-3">
 
@@ -532,7 +532,7 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
       </div>
       {recordingError && recordingId ? <p role="alert" className="text-sm text-rose-800">{recordingError}</p> : null}
       {savedRecording?.folder ? <ModalAction label="Recording folder"><p className="mt-2 break-all select-all">{savedRecording.folder}</p></ModalAction> : null}
-      {progress.length > 1 && !recordingId ? <ModalAction label="Recent activity and helper output"><ol className="mt-2 space-y-1">{progress.slice(0, -1).map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ol></ModalAction> : null}
+      {progress.length > 1 && !recordingId ? <details className="text-sm"><summary className="min-h-10 cursor-pointer content-center font-semibold text-slate-700">Recent activity</summary><ol className="mt-1 space-y-1 text-slate-600">{progress.slice(0, -1).map((item, index) => <li key={index}>{item}</li>)}</ol></details> : null}
       {taskInProgress ? guidancePanel : null}
     </div> : null
   );
@@ -556,7 +556,7 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
-    <div className="space-y-6 p-5 sm:p-7">
+    <div className="space-y-4 p-4 sm:p-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h2 id="guided-title" className="text-xl font-semibold text-slate-950">{taskInProgress?'Task in progress':'Work on a course'}</h2>
       {connected ? <p className={`${taskInProgress?'hidden sm:flex':'flex'} items-center gap-2 text-sm font-medium text-emerald-800`}><span className="size-2 rounded-full bg-emerald-600" aria-hidden="true"/>Course browser connected</p> : null}
@@ -607,10 +607,11 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
     </section> : null}
     {question ? startControl : null}
     {!focused ? activityPanel : null}
-    <div className="flex flex-wrap gap-3">{!taskInProgress ? guidancePanel : null}
-    {taskInProgress ? <ModalAction label="Task options">{props.sessionActions}</ModalAction> : props.sessionActions ? <ModalAction label="Task options">{props.sessionActions}</ModalAction> : null}
+    {!taskInProgress ? guidancePanel : null}
+    {(props.sessionActions || props.courseCoverage || currentMemory?.history.some(turn => conversationText(turn))) ? <details className="border-t border-slate-200"><summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-slate-700">Task details</summary><div className="flex flex-wrap gap-2 pb-2">
+    {props.sessionActions ? <ModalAction label="Task options">{props.sessionActions}</ModalAction> : null}
     {currentMemory?.history.some((turn) => conversationText(turn)) ? <ModalAction label="Conversation" title="Conversation remembered for this course"><ol className="mt-4 space-y-3">{currentMemory.history.map((turn, index) => { const text = conversationText(turn); return text ? <li key={index} className="text-sm leading-6 text-slate-700"><span className="font-semibold">{turn.role === 'user' ? 'You' : 'AI assistant'}: </span>{text}</li> : null; })}</ol></ModalAction> : null}
     {props.courseCoverage}
-    </div></div>{liveTab===undefined&&<footer className="border-t border-slate-200 bg-slate-50 px-5 py-4 text-xs leading-5 text-slate-600 sm:px-7">Course tabs update when you return after a browser change. After 30 minutes without input on this page, Vitriol pauses the session and keeps your place. You will get a warning before it pauses.</footer>}
+    </div></details> : null}</div>{liveTab===undefined&&<footer className="border-t border-slate-200 bg-slate-50 px-5 py-4 text-xs leading-5 text-slate-600 sm:px-7">Course tabs update when you return after a browser change. After 30 minutes without input on this page, Vitriol pauses the session and keeps your place. You will get a warning before it pauses.</footer>}
   </section>;
 }

@@ -170,10 +170,11 @@ try{
     const jpeg=(await sharp({create:{width:720,height:480,channels:3,background:'#d4d4d8'}}).jpeg().toBuffer()).toString('base64');
     const geometry={width:720,height:480,dpr:1,scrollX:0,scrollY:0,url:'https://example.invalid/course'};
     const actions=[];
-    let lifecycle=null,holdFrame=false;
+    let lifecycle=null,holdFrame=false,expired=false;
     let context,key,acknowledgedSeq=0,frameSeq=0,tabId='course',connections=0,closed=false,disconnected=false;
     await page.route('**/api/operations/remote*',async route=>{
       if(route.request().method()==='GET')return route.fulfill({status:503});
+      if(expired)return route.fulfill({status:401,json:{error:'Unauthorized'}});
       if(disconnected)return route.fulfill({status:503,json:{error:'Fixture relay disconnected.'}});
       const {helperId,sessionId,clientId,action,publicKey,command}=route.request().postDataJSON();
       if(action==='open'){
@@ -253,6 +254,10 @@ try{
     await expect(page.getByLabel('VM address')).toHaveCount(0);
     disconnected=false;
     await expect(view).toBeVisible();
+    expired=true;
+    await expect(page.getByRole('link',{name:'Sign in to Vitriol'})).toBeVisible();
+    await expect(view).toHaveCount(0);
+    expired=false;
     await page.goto(url+'/embedded-browser-test');
     const address=page.getByRole('textbox',{name:'VM address'});
     await expect(address).toBeEditable();
@@ -278,7 +283,7 @@ try{
       if(path.startsWith('/api/operations/remote'))return route.fallback();
       const body=req.postDataJSON()||{};
       const {__status,...json}=reply(path,req.method(),body,Date.now(),liveFixture);
-      if(path==='/api/operations/context' && json.session){
+      if(path==='/api/operations/context' && json.session && Array.from(liveFixture.jobs.values()).some(job=>job.capability_id==='list-tabs')){
         json.session.tabs.push({targetId:'live-signed-target',cdpTargetId:'course',index:2,title:'Active course',url:'https://example.invalid/new-page',fingerprint:'fresh-fingerprint'});
       }
       if(body.capabilityId==='quick-scrape')recordingTarget=body.capabilityInput.target;
@@ -486,6 +491,7 @@ try{
       release();
       await expect(page.getByLabel(/What would you like to achieve/)).toHaveValue(goal);
       await page.getByRole('button',{name:'Start',exact:true}).click();
+      await page.getByRole('button',{name:'Allow assessment',exact:true}).click();
       await expect.poll(()=>learnerInput?.objective,{timeout:20_000}).toBe(goal);
       expect(learnerInput.mode).toBe('quiz');
       await expect(page.getByRole('button',{name:'Start',exact:true})).toBeVisible();
@@ -585,7 +591,7 @@ try{
       await route.fulfill({ status: __status || 200, json });
     });
     await page.goto(url);
-    if (existingTask) {await page.getByRole('button',{name:'Task options',exact:true}).click();await expect(page.getByText('Course activity: Working', { exact: true })).toBeVisible();await page.getByRole('button',{name:'Close Task options',exact:true}).click();}
+    if (existingTask) {await page.getByText('Task details',{exact:true}).click();await page.getByRole('button',{name:'Task options',exact:true}).click();await expect(page.getByText('Course activity: Working', { exact: true })).toBeVisible();await page.getByRole('button',{name:'Close Task options',exact:true}).click();}
     else await expect(page.getByText('No course page is open yet. Enter its URL in the Course browser address bar.')).toBeVisible();
     await page.getByRole('button', { name: 'New task', exact: true }).click();
     if(existingTask)await page.getByRole('alertdialog').getByRole('button',{name:'Successful'}).click();
@@ -660,6 +666,7 @@ try{
     await page.getByLabel(/What would you like to achieve/).fill(goal);
     fixture.questionOutput='';
     await page.getByRole('button',{name:'Resume from current page',exact:true}).click();
+    await page.getByRole('button',{name:'Allow assessment',exact:true}).click();
     await expect.poll(()=>learnerInput?.objective,{timeout:20_000}).toBe(goal);
     expect(learnerInput.mode).toBe('quiz');expect(learnerInput.guidance).toBeUndefined();
     await expect(page.getByRole('button',{name:'Start',exact:true})).toBeVisible();
@@ -703,12 +710,14 @@ try{
     if (typeof goal === 'string') await objective.fill(goal);
     await expect(objective).toHaveValue(goal);
     await page.getByRole('button', { name: 'Start', exact: true }).click();
+    await page.getByRole('button',{name:'Allow assessment',exact:true}).click();
     await expect.poll(() => learnerInput).toMatchObject({ mode: 'quiz', intent });
     if (independent) {
       await expect(page.getByRole('heading',{name:'Vitriol has a question',exact:true})).toBeVisible();
       const captureCount = [...fixture.jobs.values()].filter(job => job.capability_id === 'learn-capture').length;
       fixture.questionOutput = '';
       await page.getByRole('button',{name:'Paper types',exact:true}).click();
+      await page.getByRole('button',{name:'Allow assessment',exact:true}).click();
       await expect.poll(() => queuedLearnerInputs.length).toBe(2);
       expect(learnerInput).toMatchObject({mode:'quiz',intent,guidance:'Previous question: Which lesson should I open?\nUser answer: Paper types'});
       expect([...fixture.jobs.values()].filter(job => job.capability_id === 'learn-capture')).toHaveLength(captureCount);
@@ -801,6 +810,7 @@ try{
     expect(size.height).toBeLessThanOrEqual(size.line*8+size.padding+2);expect(size.overflow).toBe('auto');
     await goal.fill('Direction '.repeat(90));await expect(page.getByText(/Keep one clear goal/)).toBeVisible();
     await goal.fill('Read this course overview and ask me before continuing.');
+    await page.getByText('Task details',{exact:true}).click();
     await page.getByText('Course material checklist',{exact:true}).click();
     await expect(page.getByText('3 topics found · 1 with collected material · 1 unchecked',{exact:true})).toBeVisible();
     await expect(page.getByText('Visited · not collected',{exact:true})).toBeVisible();
@@ -946,6 +956,7 @@ try{
     await expect(page.getByRole('button',{name:'Start',exact:true})).toBeEnabled();
     await page.getByRole('button',{name:'Start',exact:true}).click();
     await expect.poll(()=>fixture.latest?.capability_id).toBe('detect');
+    if (!(await page.getByText('Task options',{exact:true}).isVisible())) await page.getByText('Task details',{exact:true}).click();
     await page.getByText('Task options',{exact:true}).click();
     await expect(page.getByText('Inspect course page: Working',{exact:true})).toBeVisible();
     await expect(page.getByRole('button',{name:'Mark failed',exact:true})).toBeEnabled();
@@ -1016,17 +1027,17 @@ try{
     await expect(page.getByText('Give a hint or steer',{exact:true})).toBeVisible();
     const stats=page.getByRole('navigation',{name:'Service status'});
     const positions=await stats.locator('li').evaluateAll(items=>items.map(item=>({y:item.getBoundingClientRect().top,right:item.getBoundingClientRect().right})));
-    expect(positions.length).toBe(4);expect(new Set(positions.map(item=>item.y)).size).toBe(1);expect(Math.max(...positions.map(item=>item.right))).toBeLessThanOrEqual(viewport.width);
+    expect(positions.length).toBe(3);expect(new Set(positions.map(item=>item.y)).size).toBe(1);expect(Math.max(...positions.map(item=>item.right))).toBeLessThanOrEqual(viewport.width);
     await page.screenshot({path:join(artifacts,`running-${viewport.width}.png`),fullPage:true});
     await page.getByText('Give a hint or steer',{exact:true}).click();
     await expect(page.getByLabel('Hint or change of direction',{exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Close Give a hint or steer',exact:true}).click();
-    await page.getByRole('button',{name:'Recent activity and helper output',exact:true}).click();
+    await page.getByText('Recent activity',{exact:true}).click();
     await expect(page.getByText('Reading the current question.',{exact:true})).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     await page.close();
   }
-  console.log('PASS focused running layout, expandable steering/output and all four status items in one line at 390/844/1365px.');
+  console.log('PASS focused running layout, expandable steering/output and all three Operations status items in one line at 390/844/1365px.');
   }
   passed=true;
 }finally{

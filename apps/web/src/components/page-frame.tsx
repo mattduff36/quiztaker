@@ -3,11 +3,12 @@ export function PageFrame(props: {
   title: string;
   description?: string;
   compact?: boolean;
+  fluid?: boolean;
   actions?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
-    <div className={`mx-auto w-full max-w-[1500px] px-5 sm:px-8 lg:px-12 ${props.compact ? 'py-5 sm:py-7' : 'py-8 lg:py-11'}`}>
+    <div className={`mx-auto w-full ${props.fluid ? 'px-3 sm:px-5 lg:px-6' : 'max-w-[1500px] px-5 sm:px-8 lg:px-12'} ${props.compact ? 'py-5 sm:py-7' : 'py-8 lg:py-11'}`}>
       <header className={`flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between ${props.compact ? '' : 'border-b border-slate-300 pb-8'}`}>
         <div>
           {props.eyebrow ? <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-cyan-700">{props.eyebrow}</p> : null}

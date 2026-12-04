@@ -37,6 +37,8 @@
 // only existing completion, and verify the LMS result before reporting success.
 // Animation-only navigation rechecks use local semantic slide/target identity;
 // question, choice, selection and genuine content changes remain significant.
+// On Extron, exit a verified terminal slide via the visible control and
+// require the matching My Training row to say Complete before reporting it.
 // Brightwave authored text uses bounded same-publication reads and normal scoped
 // memory, including observed Waveform html/course.htm manifests. Grouped answers
 // use scroll-independent semantic/control identity, preflight and DOM verification.
@@ -57,6 +59,7 @@ const { COURSE_EXIT_LABEL, createStorylineFinalizer } = require('./lib/storyline
 const {storylineRoot,collectStorylineMaterial}=require('./lib/storyline-material');
 const { publicationRoot, collectAuthoredMaterial } = require('./lib/authored-material');
 const { watchCoursePopup } = require('./lib/course-popup');
+const {extronCheckpoint, rosterUrl: extronRosterUrl} = require('./lib/extron-lesson');
 const { captureStableViewport } = require('./lib/stable-viewport-capture');
 const { browserTargetId, listBrowserTabs, selectBrowserPage } = require('./lib/browser-tabs');
 
@@ -595,6 +598,14 @@ async function readControls(page, role, prefix, navigationOnly, mode = 'read') {
         const rect = el.getBoundingClientRect();
         const style = getComputedStyle(el);
         if (!el.getClientRects().length || !rect.width || !rect.height || style.visibility === 'hidden' || style.visibility === 'collapse') continue;
+        if (location.hostname === 'core-extron.bravais.com' && /^\/api\/dynamic\/documentVersions\//i.test(location.pathname)) {
+          // Extron nests labelled buttons inside clickable tab containers. Keep
+          // the enabled child, while retaining equal labels on distinct rows.
+          const label = (el.getAttribute('aria-label') || el.textContent || '').trim();
+          if (label && [...el.querySelectorAll('button:enabled,a[href],[role=button],[role=tab]')].some(child =>
+            child.getClientRects().length && child.getAttribute('aria-disabled') !== 'true' &&
+            (child.getAttribute('aria-label') || child.textContent || '').trim() === label)) continue;
+        }
         if (el.matches('button.invisibutton')) {
           let hidden = false;
           for (let parent = el.parentElement; parent; parent = parent.parentElement) {
@@ -662,10 +673,19 @@ async function readControls(page, role, prefix, navigationOnly, mode = 'read') {
       const link = await handle.evaluate(el => {
         if (el.tagName !== 'A') return {safe:true,postback:false};
         const href = (el.getAttribute('href') || '').trim();
+        const lessonLink = location.origin === 'https://www.extron.com' && /^\/Training\/MyTraining\/Lessons\/$/i.test(location.pathname)
+          && /^(Start|Continue)$/i.test(el.innerText?.trim())
+          && el.closest('tr,[role=row]')?.innerText.match(/\b(?:Not Started|Incomplete)\b/i)
+          && !el.closest('[disabled],[aria-disabled=true],.disabled') && getComputedStyle(el).pointerEvents !== 'none';
+        if (lessonLink && /^javascript:\s*(?:open|launch|start|continue)(?:Lesson|Course|Training|Module|Content|Scorm)\(\s*(?:(?:[0-9]+|'[\w-]+'|"[\w-]+")(?:\s*,\s*(?:[0-9]+|'[\w-]+'|"[\w-]+"))*)?\s*\)\s*;?$/i.test(href)) {
+          // Offer the observed roster action in approved quiz mode only. The
+          // browser activates the link itself; its script is never evaluated here.
+          return {safe:true,postback:true};
+        }
         if (/^javascript:\s*(?:void\s*\(\s*0\s*\)\s*;?|;)$/i.test(href.trim())) return {safe:true,postback:false};
         // Observed ASP.NET button postbacks: identifier target, empty string
         // arguments and fixed flags only. Never evaluate a model-supplied URL.
-        if (el.getAttribute('role') === 'button') {
+        if (el.getAttribute('role') === 'button' || lessonLink) {
           const direct = /^javascript:\s*__doPostBack\(\s*(['"])([A-Za-z_][A-Za-z0-9_$:.]*)\1\s*,\s*(['"])\3\s*\)\s*;?$/.exec(href.trim());
           const options = /^javascript:\s*WebForm_DoPostBackWithOptions\(\s*new\s+WebForm_PostBackOptions\(\s*(['"])([A-Za-z_][A-Za-z0-9_$:.]*)\1\s*,\s*(['"])\3\s*,\s*true\s*,\s*(['"])\4\s*,\s*(['"])\5\s*,\s*false\s*,\s*true\s*\)\s*\)\s*;?$/.exec(href.trim());
           const target = (direct || options)?.[2];
@@ -1486,6 +1506,17 @@ async function main() {
         return;
       }
       if (await finalizeCurrentStoryline()) return;
+      const checkpoint = await extronCheckpoint(page);
+      if (checkpoint) {
+        if (checkpoint.verified) {
+          await checkpoint.roster.bringToFront();
+          console.log(`LEARNER_TABS ${JSON.stringify(await listBrowserTabs(browser))}`);
+          finish(true, undefined, undefined, {status:'completed',title:checkpoint.title,evidence:[`Extron My Training: ${checkpoint.title} — Complete`]});
+        } else {
+          await emitQuestion({question:checkpoint.question}, checkpoint.roster && !checkpoint.roster.isClosed() ? checkpoint.roster : page,browser);
+        }
+        return;
+      }
       const playback = await readBrainshark(page);
       if (playback?.completed) {
         brainsharkCompleted = true;
@@ -1705,7 +1736,7 @@ async function main() {
           if (checkboxes.every(choice => typeof choice.checked === 'boolean')) lastAnswer = {questionId:view.question.id,groupId,checkboxes};
         }
       }
-      const opened = popup && !switched ? await popup.resolve() : null;
+      const opened = popup && !switched ? await popup.resolve(extronRosterUrl.test(page.url()) ? 10000 : undefined) : null;
       if (switched) popup?.close();
       if (opened) {
         landing = landing || originatingSabaPage(opened) || (/^https:\/\/hpi-external\.sabacloud\.com\//i.test(page.url()) ? page : null);

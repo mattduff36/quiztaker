@@ -29,7 +29,9 @@ ProtectSystem=strict
 ProtectHome=yes
 Nice=10
 CPUWeight=10
-CPUQuota=35%
+# Let Chromium use idle CPU for frame capture. CPUWeight and Nice still
+# favour the host's other services when they need the processor.
+CPUQuota=80%
 MemoryHigh=850M
 MemoryMax=1150M
 TasksMax=512
