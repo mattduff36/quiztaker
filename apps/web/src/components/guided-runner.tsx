@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LoaderCircle, Play, Square, Pause } from 'lucide-react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { decideGuidedFlow, independentIntent, independentPlans, learnerQuestion, learnerStopMessage, observedQuizResult, sameDetectedTarget, supportsGuidedLearning, questionTargetTab, type GuidedDetection, type GuidedLearningMode, type IndependentIntent } from '@/lib/guided-flow';
+import { decideGuidedFlow, independentIntent, independentPlans, learnerQuestion, interruptedRunMessage, type RunDiagnosis, observedQuizResult, sameDetectedTarget, supportsGuidedLearning, questionTargetTab, type GuidedDetection, type GuidedLearningMode, type IndependentIntent } from '@/lib/guided-flow';
 import { jobOutput } from '@/lib/job-output';
 import { learnerActivityUpdates } from '@/lib/learner-activity';
 import { OBJECTIVE_LIMIT } from '@/lib/operations-client-state';
@@ -18,7 +18,7 @@ import { defaultOperationsObjective } from '@/lib/operations-shared';
 type Tab = { targetId: string; cdpTargetId?: string; index: number; title: string; url: string; fingerprint: string };
 type Session = { id: string; revision: number; tabs: Tab[]; cdp_connected: boolean };
 type Context = { helper: { id: string; is_online: boolean; version: string } | null; session?: Session | null; learnerEnabled?: boolean; activeJob?: { id: string; status: string; capability_id?: string } | null };
-type Job = { id: string; status: string; outcome?: { verified?: boolean; status?: string }; result?: { ok?: boolean; result?: { detection?: GuidedDetection } } };
+type Job = { diagnosis?: RunDiagnosis | null; id: string; status: string; outcome?: { verified?: boolean; status?: string }; result?: { ok?: boolean; result?: { detection?: GuidedDetection } } };
 type Question = { question: string; options?: string[]; next?: string; model?: boolean; targetId?: string; cdpTargetId?: string; sessionId?: string; url?: string; intent?: GuidedLearningMode };
 type CourseMode = 'independent' | 'coordinate' | 'quick';
 function CourseSetup({focused,children}:{focused:boolean;children:ReactNode}) {
@@ -43,7 +43,7 @@ export function GuidedRunner(props: {
   refreshing?: boolean;
   onBusy: (value: boolean) => void;
   onRefresh: () => Promise<void>;
-  lastJob?: { result?: unknown; id: string; status: string; capability_id?: string; input?: { mode?: string; intent?: string; target?: { targetId?: string; browserSessionId?: string; fingerprint?: string } } } | null;
+  lastJob?: { diagnosis?: RunDiagnosis | null; result?: unknown; id: string; status: string; capability_id?: string; input?: { mode?: string; intent?: string; target?: { targetId?: string; browserSessionId?: string; fingerprint?: string } } } | null;
   outputJobId?: string;
   lastOutput: string;
   courseLauncher?: ReactNode;
@@ -403,7 +403,7 @@ export function GuidedRunner(props: {
         setStage('Run interrupted');
         const providerProblem = /provider|learner.*(?:request|key|connection)|api key|quota|rate limit/i.test(result.output);
         setSettingsNeeded(providerProblem);
-        setMessage(learnerStopMessage(result.output) ?? (providerProblem ? 'The AI connection did not complete a request. Test your provider in Settings, then try again.' : 'The run stopped without verified completion. You can inspect again after opening the intended question or resolving the issue shown in Advanced tools.'));
+        setMessage(interruptedRunMessage(result.output, result.job.diagnosis, result.job.result));
       }
     } catch (error) {
       if (mounted.current && generation === runGeneration.current && scope === scopeRef.current) { clearPageQuestion(); setStage(stopped.current ? 'Stopped' : 'Run interrupted'); setMessage(error instanceof Error ? error.message : 'The run could not continue. Resume from the current page.'); }
@@ -490,12 +490,13 @@ export function GuidedRunner(props: {
   const courseTabs = (session?.tabs||[]).filter(tab=>/^https?:\/\//.test(tab.url));
   const draftDisabled = busy || (props.active && !props.preparing) || props.paused || props.suspended;
   const recordedStop = !props.finalized && !busy && props.lastJob?.status === 'failed' && props.lastJob.capability_id === 'quiz-learn'
-    && props.lastJob.id === props.outputJobId ? learnerStopMessage(props.lastOutput) : null;
+    ? interruptedRunMessage(props.lastJob.id === props.outputJobId ? props.lastOutput : '', props.lastJob.diagnosis, props.lastJob.result) : null;
   const quizResult = !busy && props.lastJob?.capability_id === 'quiz-learn' && !running(props.lastJob.status)
     && (!savedTarget?.targetId || savedTarget.targetId===props.selectedTarget || props.finalized)
     ? observedQuizResult(props.lastJob.result) : null;
 
   const taskInProgress=busy||jobRunning;
+  const recorderStarting=!finishPending&&!recordingReady&&(Boolean(recordingId)||(busy&&mode==='quick'));
   const focused=taskInProgress||Boolean(question);
   const startControl=(<> {!recordingId && !taskInProgress && (selected || busy || question) && (!question?.model || showReplyField || busy) ? <button type="button" onClick={() => void start()} disabled={!props.ready || !(pauseTab || selected) || (mode !== 'quick' && (!objective.trim() || !resolvedIntent)) || busy || props.active || props.paused || props.suspended || Boolean(question?.model && !answer.trim())} className="inline-flex min-h-11 items-center gap-2 rounded-md bg-slate-950 px-5 py-3 text-sm font-semibold text-white hover:bg-cyan-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 disabled:cursor-not-allowed disabled:opacity-40">{busy ? <LoaderCircle className="size-4 animate-spin" /> : <Play className="size-4" />}{busy ? (mode === 'quick' ? 'Starting recorder…' : 'Working…') : mode === 'quick' ? 'Start recording' : question?.model ? 'Send answer and continue' : question?.next || (recordedStop || stage === 'Run interrupted' ? 'Resume from current page' : 'Start')}</button> : null} </>);
   const guidancePanel=(currentMemory?.id && mode !== 'quick' && !recordingId ? <ModalAction label="Give a hint or steer"><div className="space-y-4">
@@ -511,13 +512,13 @@ export function GuidedRunner(props: {
   const activityPanel=(
 taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop) || ['Run interrupted','Stopped','Recording saved'].includes(stage) ? <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        {!question ? <div role="status" aria-live="polite" className="min-w-[140px] flex-1">
-          <p className={recordingReady ? 'font-semibold text-red-800' : 'font-semibold text-slate-950'}>{finishPending ? 'Saving recording' : recordingReady ? 'Recording' : recordingId ? 'Starting recorder' : props.paused ? 'Waiting for your session to resume' : savedRecording?.folder ? 'Recording saved' : quizResult?.heading || (recordedStop ? (/interrupted/i.test(recordedStop) ? 'Run interrupted' : 'The run needs attention') : props.refreshing ? 'Updating your course tabs' : taskInProgress ? 'Current activity' : stage)}</p>
-          <p className="mt-1 text-sm leading-6 text-slate-600">{finishPending ? 'Keep the course window open while the recording saves.' : recordingReady ? 'You can click through the course now.' : recordingId ? 'Wait for the button to turn red before clicking through.' : props.paused ? 'Use Resume session above.' : savedRecording?.folder ? `${savedRecording.pages} page observations · ${savedRecording.frames} frames saved on the helper.` : quizResult?.detail || recordedStop || currentProgress || (!selected ? 'Choose a course tab to start.' : message)}</p>
+        {!question ? <div role="status" aria-live="polite" aria-atomic="true" className="min-w-[140px] flex-1">
+          <p className={recordingReady ? 'font-semibold text-red-800' : 'font-semibold text-slate-950'}>{recorderStarting&&<LoaderCircle aria-hidden="true" className="mr-2 inline size-4 motion-safe:animate-spin" />}{finishPending ? 'Saving recording' : recordingReady ? 'Recording' : recorderStarting ? 'Starting recorder…' : props.paused ? 'Waiting for your session to resume' : savedRecording?.folder ? 'Recording saved' : quizResult?.heading || (recordedStop ? (/interrupted/i.test(recordedStop) ? 'Run interrupted' : 'The run needs attention') : props.refreshing ? 'Updating your course tabs' : taskInProgress ? 'Current activity' : stage)}</p>
+          <p className="mt-1 text-sm leading-6 text-slate-600">{finishPending ? 'Keep the course window open while the recording saves.' : recordingReady ? 'You can click through the course now.' : recorderStarting ? 'Wait for Recording before clicking through.' : props.paused ? 'Use Resume session above.' : savedRecording?.folder ? `${savedRecording.pages} page observations · ${savedRecording.frames} frames saved on the helper.` : quizResult?.detail || recordedStop || currentProgress || (!selected ? 'Choose a course tab to start.' : message)}</p>
     </div> : null}
         <div className="flex flex-wrap items-center gap-3">
 
-          {recordingId ? <button type="button" disabled={finishPending} aria-busy={finishPending} onClick={() => void finishRecording()} className={`inline-flex min-h-11 items-center gap-2 rounded-md px-5 py-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 ${recordingReady ? 'bg-red-700 text-white hover:bg-red-800 focus-visible:outline-red-700' : 'border border-slate-300 bg-white text-slate-800 disabled:opacity-60'}`}><Square aria-hidden="true" className={`size-4 ${recordingReady ? 'fill-current' : ''}`}/>{finishPending ? 'Saving recording…' : recordingReady ? 'Finish recording' : 'Stop recorder'}</button> : taskInProgress ? <button type="button" disabled={stopPending} aria-busy={stopPending} onClick={() => void stop()} className="inline-flex min-h-11 items-center gap-2 rounded-md border border-slate-300 px-4 text-sm font-semibold"><Square className="size-4" />{stopPending ? 'Requesting stop…' : 'Stop'}</button> : null}
+          {recordingReady || finishPending ? <button type="button" disabled={finishPending} aria-busy={finishPending} onClick={() => void finishRecording()} className="inline-flex min-h-11 items-center gap-2 rounded-md bg-red-700 px-5 py-3 text-sm font-semibold text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:opacity-60"><Square aria-hidden="true" className="size-4 fill-current"/>{finishPending ? 'Saving recording…' : 'Finish recording'}</button> : taskInProgress && !recorderStarting ? <button type="button" disabled={stopPending} aria-busy={stopPending} onClick={() => void stop()} className="inline-flex min-h-11 items-center gap-2 rounded-md border border-slate-300 px-4 text-sm font-semibold"><Square className="size-4" />{stopPending ? 'Requesting stop…' : 'Stop'}</button> : null}
           {settingsNeeded ? <a href="/settings" className="font-semibold text-cyan-800 underline">Connect or test AI in Settings</a> : null}
         </div>
       </div>

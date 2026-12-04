@@ -89,18 +89,44 @@ export function learnerQuestion(output: string): { question: string; options: st
   } catch { return null; }
 }
 
-export function learnerStopMessage(output: string): string | null {
+function recordedFailureReason(output: string, savedResult?: unknown): unknown {
+  const stored = (savedResult as {result?:{failures?:Array<{reason?:unknown}>}} | null)?.result?.failures?.[0]?.reason;
+  if (typeof stored === 'string') return stored;
   const line = output.split('\n').findLast(entry => entry.startsWith('AUTOMATION_RESULT '));
-  let reason: unknown;
-  try { reason = JSON.parse(line?.slice('AUTOMATION_RESULT '.length) || 'null')?.failures?.[0]?.reason; } catch { /* Legacy runs may only have a browser error. */ }
-  if (reason === 'blocked-control' || /locator\.click: Timeout|intercepts pointer events/i.test(output)) {
+  try { return JSON.parse(line?.slice('AUTOMATION_RESULT '.length) || 'null')?.failures?.[0]?.reason; }
+  catch { return undefined; }
+}
+
+export function learnerStopMessage(output: string, reason = recordedFailureReason(output)): string | null {
+  if (reason === 'blocked-control' || (!reason && /locator\.click: Timeout|intercepts pointer events/i.test(output))) {
     return 'Vitriol could not click the course control. The page was left open. Try opening the next page manually or use Co-ordinate with Codex.';
   }
   if (reason === 'quiz-failed') return 'The assessment showed a failed result. Review the feedback in the course browser.';
   if (reason === 'step-cap') return 'Vitriol reached the step limit for this run. Continue from the current page in the course browser.';
   if (reason === 'rejected-action') return 'The suggested action did not match an available course control. Inspect the current page again.';
-  if (reason === 'learner-interrupted' || /Learner input (?:timed out|closed)/i.test(output)) return 'The run was interrupted while waiting for a next-step decision. The course page was left open. Resume from the current page; do not restart the assessment.';
+  if (reason === 'learner-interrupted' || (!reason && /Learner input (?:timed out|closed)/i.test(output))) return 'The run was interrupted while waiting for a next-step decision. The course page was left open. Resume from the current page; do not restart the assessment.';
   return null;
+}
+
+export type RunDiagnosis = {
+  title?: string;
+  likelyCause?: { label?: string; explanation?: string };
+};
+
+export function interruptedRunMessage(output: string, diagnosis?: RunDiagnosis | null, savedResult?: unknown): string {
+  const reason = recordedFailureReason(output, savedResult);
+  const recorded = learnerStopMessage(output, reason);
+  if (recorded) return recorded;
+  if (typeof reason === 'string' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+){1,12}$/.test(reason)) {
+    return `The helper reported ${reason.replaceAll('-', ' ')}.`;
+  }
+  const cause = diagnosis?.likelyCause;
+  const explanation = cause?.explanation?.trim() || cause?.label?.trim();
+  if (explanation) return `Likely cause: ${explanation}`;
+  if (/learner.*(?:request|key|connection)|api key|quota|rate limit/i.test(output)) {
+    return 'The AI connection did not complete a request. Check the provider in Settings.';
+  }
+  return diagnosis?.title?.trim() || 'Vitriol stopped before it could confirm completion. The helper did not record a specific cause.';
 }
 
 export function observedQuizResult(result: unknown): { heading: string; detail: string } | null {

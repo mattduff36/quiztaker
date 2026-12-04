@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { decideGuidedFlow, independentIntent, learnerQuestion, learnerStopMessage, observedQuizResult, sameDetectedTarget, supportsGuidedLearning, uniqueQuestionTab, questionTargetTab } from '../src/lib/guided-flow';
+import { decideGuidedFlow, independentIntent, learnerQuestion, learnerStopMessage, interruptedRunMessage, observedQuizResult, sameDetectedTarget, supportsGuidedLearning, uniqueQuestionTab, questionTargetTab } from '../src/lib/guided-flow';
 
 test('named retake exclusions and optional review do not veto a separate explicit assessment',()=>{
   assert.equal(independentIntent('Do not retake Device Features. Read the Firmware course, then pass the Firmware assessment. Review if needed.'),'read-and-assess');
@@ -121,4 +121,11 @@ test('a blocked course control has a readable explanation for both old and new h
   assert.match(learnerStopMessage(legacy) ?? '', /could not click the course control/);
   assert.equal(learnerStopMessage(legacy), learnerStopMessage(structured));
   assert.equal(learnerStopMessage('Unrecognised output'), null);
+});
+
+test('the normal task card explains an interruption using evidence from the job', () => {
+  assert.match(interruptedRunMessage('', { likelyCause: { explanation: 'The browser disconnected.' } }), /browser disconnected/);
+  assert.match(interruptedRunMessage('AUTOMATION_RESULT {"failures":[{"reason":"browser-disconnected"}]}', {likelyCause:{label:'Unknown'}}), /browser disconnected/);
+  assert.match(interruptedRunMessage('', null, {result:{failures:[{reason:'browser-disconnected'}]}}), /browser disconnected/);
+  assert.match(interruptedRunMessage(''), /did not record a specific cause/);
 });

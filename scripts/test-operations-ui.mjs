@@ -219,6 +219,42 @@ try{
     await page.close();
   }
   console.log('PASS phone-width VM viewer sends encrypted touch scroll, tap and text input.');
+  {
+    const page=await browser.newPage(),fixture=state();
+    fixture.holdCapability='quick-scrape';
+    fixture.waitForRecording=true;
+    fixture.noCourse=true;
+    let restored=false;
+    await page.route('**/api/**',async route=>{
+      const req=route.request(),path=new URL(req.url()).pathname,body=req.postDataJSON()||{};
+      if(path==='/api/operations/activity'&&body.action==='refresh'&&restored)fixture.noCourse=false;
+      const {__status,...json}=reply(path,req.method(),body,Date.now(),fixture);
+      if(path==='/api/operations/context'){
+        json.helper.last_seen_at=new Date().toISOString();
+        json.helper.browser_change_token=restored?'restored':'blank';
+        json.session.browser_change_token=fixture.noCourse?'blank':'restored';
+        json.session.revision=fixture.noCourse?1:2;
+      }
+      await route.fulfill({status:__status||200,json});
+    });
+    await page.goto(url);
+    await expect(page.getByText(/No course page is open yet/)).toBeVisible();
+    restored=true;
+    const course=page.getByRole('button',{name:/Xerox course overview/});
+    await expect(course).toBeVisible({timeout:12000});
+    await course.click();
+    await page.getByRole('button',{name:'Scrape info with the user',exact:true}).click();
+    await page.getByRole('button',{name:'Start recording',exact:true}).click();
+    await expect(page.getByText('Starting recorder…',{exact:true})).toBeVisible();
+    await expect.poll(()=>fixture.latest?.capability_id).toBe('quick-scrape');
+    await expect(page.getByText('Wait for Recording before clicking through.',{exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:/Stop recorder|Finish recording/})).toHaveCount(0);
+    fixture.waitForRecording=false;
+    await expect(page.getByText('Recording',{exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Finish recording',exact:true})).toBeEnabled();
+    await page.close();
+  }
+  console.log('PASS restored course tabs appear without reload and the delayed recorder exposes Finish only after readiness.');
   if(!process.argv.includes('--focus-selection')){
   for(const action of ['idle','click','wheel','key','motion']){
     const page=await browser.newPage({viewport:{width:390,height:844}}),fixture=state();
@@ -773,7 +809,9 @@ try{
     const activityPicker=page.getByRole('group',{name:'Course activity',exact:true});
     await activityPicker.getByRole('button',{name:'Scrape info with the user',exact:true}).click();
     await page.getByRole('button',{name:'Start recording',exact:true}).click();
-    await expect(page.getByRole('button',{name:'Stop recorder',exact:true})).toBeVisible();
+    await expect(page.getByText('Starting recorder…',{exact:true})).toBeVisible();
+    await expect(page.getByText('Wait for Recording before clicking through.',{exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Stop recorder',exact:true})).toHaveCount(0);
     await expect(page.getByRole('button',{name:'Finish recording',exact:true})).toBeHidden();
     fixture.waitForRecording=false;
     await page.clock.fastForward(2500);

@@ -2,6 +2,22 @@
 
 Propose each newly discovered idea to the owner and record their decision before implementing it.
 
+## Extron monitoring, 4 December 2026
+
+- Extron's Security, Design, and Deployment assessment session expired after
+  question 5. On reopening the course, the assessment resumed at question 6,
+  confirming that question 5 had been saved. The final result was 100% against
+  an 80% pass mark. After Exit, My Training showed Networking Principles
+  Complete, with all four lessons Complete.
+- Recorder startup shows an animated indicator and asks the operator to wait
+  for Recording. Finish recording appears when the helper confirms capture.
+- The Task screen reports the helper's recorded interruption reason, with the
+  job diagnosis as a fallback. The cause of the earlier interrupted independent
+  run was not established.
+- The first inventory on a restarted VM may contain only a blank tab. The
+  focused Operations Task screen now checks subsequent helper inventory changes
+  and refreshes the course list while idle.
+
 ## NETGEAR test batch, 30 November 2026
 
 - VM browser input is slow. Measure click, typing and scroll delay from
