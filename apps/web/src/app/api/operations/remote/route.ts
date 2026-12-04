@@ -3,7 +3,7 @@ import { getAuthenticatedUser } from '@/lib/auth';
 import { hasValidRequestOrigin } from '@/lib/security';
 import { remoteViewer } from '@/lib/remote-relay';
 import { boundedJson } from '@/lib/bounded-json';
-import { isOperationalHelper } from '@/lib/helper-policy';
+import { isOperationalHelper, vmHelperId } from '@/lib/helper-policy';
 import { relayChannel, relayStream } from '@/lib/remote-stream';
 const schema=z.object({
   helperId:z.string().uuid(),clientId:z.string().uuid(),sessionId:z.string().uuid(),
@@ -25,6 +25,7 @@ export async function GET(request: Request) {
     return Response.json({ error: 'Invalid browser viewer' }, { status: 400 });
   }
   const { helperId, clientId, sessionId } = scope.data;
+  const shared = helperId === vmHelperId();
   let sequence = 0;
   return relayStream(request, relayChannel('v', sessionId), async client => {
     const { rows: [session] } = await client.query(
@@ -42,7 +43,7 @@ export async function GET(request: Request) {
     if (session.frame) sequence = Number(session.frame_seq);
     return {
       helperKey: session.helper_key, frame: session.frame, acknowledgedSeq: Number(session.acknowledged_seq),
-      manual: session.reserved && session.ready, reserved: session.reserved, controlBlocked: session.blocked,
+      shared, manual: (shared || session.reserved) && session.ready, reserved: !shared && session.reserved, controlBlocked: !shared && session.blocked,
       status: session.status, serverNow: Date.now(),
     };
   });

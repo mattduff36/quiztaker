@@ -1,6 +1,6 @@
 import { createRemoteKeys, deriveRemoteKey, openRemote, sealRemote, type RemoteContext, type RemoteInput, type SealedRemote } from '@quiztaker/core/remote';
 import { RemoteBrowser } from './remote-browser.js';
-export type RemoteExchange={sessions:Array<{sessionId:string;clientId:string;viewerKey:string;reserved:boolean;manual:boolean;command:(SealedRemote&{viewOnly?:boolean})|null;leaseUntil:number}>;manualReserved:boolean;leaseUntil?:number};
+export type RemoteExchange={sessions:Array<{sessionId:string;clientId:string;viewerKey:string;shared?:boolean;reserved:boolean;manual:boolean;command:(SealedRemote&{viewOnly?:boolean})|null;leaseUntil:number}>;manualReserved:boolean;leaseUntil?:number};
 type Update={sessionId:string;publicKey:string;frame?:SealedRemote;ack?:number;status?:string};
 export type RemoteExchangeInput={idle:boolean;updates:Update[]};
 type Endpoint={context:RemoteContext;publicKey:string;key:CryptoKey;frameSeq:number;inputSeq:number;ack:number;status:string};
@@ -16,7 +16,6 @@ export class RemoteBroker {
   private inputActive=false;
   private generation=0;
   private announced=false;
-  private controllerSession:string|undefined;
   private updates:Update[]=[];
   private watch?:RemoteWatch;
   private watcher?:AbortController;
@@ -53,11 +52,6 @@ export class RemoteBroker {
       this.reservationUntil=result.manualReserved&&Number.isFinite(result.leaseUntil)
         ? Math.min(Number(result.leaseUntil),this.now()+15_000):0;
       const manual=result.sessions.some(session=>session.manual);
-      const controllerSession=result.sessions.find(session=>session.reserved)?.sessionId;
-      if(this.controllerSession!==controllerSession){
-        this.controllerSession=controllerSession;
-        await this.browser.resetViewport().catch(()=>{});
-      }
       if(manual!==this.announced){this.announced=manual;this.notice(manual?'Manual browser control · Operations viewer':'Manual browser control released');}
       const live=new Set(result.sessions.map(session=>session.sessionId));
       this.watchWhileViewed(live.size>0);
@@ -82,7 +76,7 @@ export class RemoteBroker {
             const deadline=Math.min(session.command.expiresAt,viewOnly?Infinity:session.leaseUntil-1000,Date.now()+5000);
             this.inputActive=true;
             try {
-              const outcome=await this.browser.input(command,()=>!this.stopped&&Date.now()<deadline&&(viewOnly||(session.manual&&this.reserved&&this.idle())),viewOnly);
+              const outcome=await this.browser.input(command,()=>!this.stopped&&Date.now()<deadline&&(viewOnly||(session.manual&&(session.shared===true||(this.reserved&&this.idle())))),viewOnly);
               endpoint.status=outcome==='download-started'?'Download started on the VM.':fitting?'Viewport fitted':'Input applied';
             }
             finally {this.inputActive=false;}
@@ -102,7 +96,7 @@ export class RemoteBroker {
       // No exception/payload reaches the terminal: login input and frames are private.
       if(this.endpoints.size)this.notice('Private browser relay reconnecting. Remote input is unavailable.');
       this.updates=[];
-      if(this.now()>=this.reservationUntil)await this.browser.resetViewport().catch(()=>{});
+      // Reconnecting a viewer preserves the last fitted course viewport.
     }finally{
       this.working=false;
       if(!this.stopped)this.timer=setTimeout(()=>void this.tick(),this.urgent?0:this.blocksAutomation?250:this.endpoints.size?700:2000);

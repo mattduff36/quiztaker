@@ -170,7 +170,7 @@ try{
     const jpeg=(await sharp({create:{width:720,height:480,channels:3,background:'#d4d4d8'}}).jpeg().toBuffer()).toString('base64');
     const geometry={width:720,height:480,dpr:1,scrollX:0,scrollY:0,url:'https://example.invalid/course'};
     const actions=[];
-    let context,key,manual=false,acknowledgedSeq=0,frameSeq=0;
+    let context,key,acknowledgedSeq=0,frameSeq=0;
     await page.route('**/api/operations/remote*',async route=>{
       if(route.request().method()==='GET')return route.fulfill({status:503});
       const {helperId,sessionId,clientId,action,publicKey,command}=route.request().postDataJSON();
@@ -178,7 +178,7 @@ try{
         context={helperId,sessionId,clientId};
         key=await deriveRemoteKey(helper.privateKey,publicKey);
       }
-      if(action==='control')manual=true;
+      if(action==='control'||action==='release')throw new Error('Shared viewers never request an exclusive lease');
       if(action==='input'){
         actions.push(await openRemote(key,context,'input',command,acknowledgedSeq));
         acknowledgedSeq=command.seq;
@@ -187,10 +187,10 @@ try{
       const frame=await sealRemote(key,context,'frame',++frameSeq,{
         frameId:`frame-${frameSeq}`,tabId:'course',capturedAt:now,jpeg,geometry,tabs:[{id:'course',title:'Course'}],
       },now);
-      await route.fulfill({json:{helperKey:helper.publicKey,serverNow:now,manual,reserved:manual,acknowledgedSeq,frame}});
+      await route.fulfill({json:{helperKey:helper.publicKey,serverNow:now,shared:true,manual:true,reserved:false,acknowledgedSeq,frame}});
     });
     await page.goto(url+'/course-browser-test');
-    await page.getByRole('button',{name:'Take control'}).tap();
+    await expect(page.getByRole('button',{name:'Take control'})).toHaveCount(0);
     const keyboard=page.getByRole('button',{name:'Open VM keyboard'});
     await expect(keyboard).toBeVisible();
     const view=page.getByRole('img',{name:'Live view of the VM browser'});

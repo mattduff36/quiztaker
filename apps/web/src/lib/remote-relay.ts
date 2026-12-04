@@ -25,21 +25,16 @@ export async function remoteViewer(userId: string, input: {
   helperId: string; clientId: string; sessionId: string; action: 'open'|'poll'|'keepalive'|'close'|'control'|'release'|'input'|'view-tab';
   publicKey?: string; command?: SealedRemote;
 },deps=relayDatabase) {
+  const shared = vmHelperId() === input.helperId;
   // Use the ordinary cancellation path before reserving control. Never call it while holding helpers.
-  if (input.action === 'control') {
-    const recording = await deps.transaction(async sql=>{
+  if (input.action === 'control' && !shared) {
+    await deps.transaction(async sql=>{
       await ownHelper(sql,userId,input.helperId);
       const [owned]=await sql('select id from remote_sessions where id=$1 and user_id=$2 and helper_id=$3 and client_id=$4 and expires_at>now()',
         [input.sessionId,userId,input.helperId,input.clientId]);
       if(!owned)throw new Error('Browser viewer expired. Reconnect.');
-      if (vmHelperId() !== input.helperId) return false;
-      const [active] = await sql<{ passive: boolean }>(
-        `select count(*)>0 and bool_and(capability_id='quick-scrape') as passive from jobs
-         where user_id=$1 and helper_id=$2 and status in ('queued','dispatched','running')`,
-        [userId,input.helperId]);
-      return active?.passive === true;
     });
-    if (!recording) await deps.pause(userId,input.helperId);
+    await deps.pause(userId,input.helperId);
   }
   return deps.transaction(async sql => {
     const helper = await ownHelper(sql,userId,input.helperId);
@@ -67,18 +62,18 @@ export async function remoteViewer(userId: string, input: {
       if(input.action==='close') await sql('delete from remote_sessions where id=$1 and user_id=$2',[session.id,userId]);
       return {closed:input.action==='close',manual:false,controlBlocked:leaseLive};
     }
-    if (input.action === 'control') {
+    if (input.action === 'control' && !shared) {
       if (leaseLive && !mine) throw new Error('Another device has manual control.');
       await sql(`update helpers set remote_session_id=$3,remote_lease_until=now()+($4::int*interval '1 millisecond') where id=$1 and user_id=$2`,
         [input.helperId,userId,session.id,REMOTE_LEASE_MS]);
       await sql(`update remote_sessions set ready=false,status='Stopping automation before manual control' where id=$1 and user_id=$2`,[session.id,userId]);
       session.ready=false;
-    } else if (mine) {
+    } else if (mine && !shared) {
       await sql(`update helpers set remote_lease_until=now()+($3::int*interval '1 millisecond') where id=$1 and user_id=$2`,[input.helperId,userId,REMOTE_LEASE_MS]);
     }
     await sql(`update remote_sessions set expires_at=now()+interval '15 seconds' where id=$1 and user_id=$2`,[session.id,userId]);
     if(input.action==='input'||input.action==='view-tab') {
-      if(input.action==='input'&&(!mine || !session.ready)) throw new Error('Manual control is not ready.');
+      if(input.action==='input'&&((!shared && !mine) || !session.ready)) throw new Error('Manual control is not ready.');
       if(!validSealedRemote(input.command,Date.now(),8_000) || input.command.ciphertext.length>40_000) throw new Error('Invalid or expired input');
       if(input.command.seq<=Number(session.command_seq)) {
         if(input.command.seq===Number(session.command_seq)) return {accepted:true,duplicate:true};
@@ -90,7 +85,7 @@ export async function remoteViewer(userId: string, input: {
       return {accepted:true};
     }
     return {sessionId:session.id,helperKey:session.helper_key,frame:input.action==='keepalive'?null:session.frame,acknowledgedSeq:Number(session.acknowledged_seq),
-      manual:mine && session.ready, reserved:mine || input.action==='control',controlBlocked:leaseLive&&!mine,status:session.status};
+      shared, manual:(shared || mine) && session.ready, reserved:!shared && (mine || input.action==='control'),controlBlocked:!shared && leaseLive&&!mine,status:session.status};
   });
 }
 export async function remoteHelper(userId:string,helperId:string,input:{
@@ -101,8 +96,8 @@ export async function remoteHelper(userId:string,helperId:string,input:{
     await prune(sql,helperId,userId);
     const sessions=await sql<RemoteRow>('select * from remote_sessions where helper_id=$1 and user_id=$2 order by id for update',[helperId,userId]);
     const leaseLive=Boolean(helper.remote_lease_until && new Date(helper.remote_lease_until).getTime()>Date.now());
-    const activeFilter = vmHelperId() === helperId ? " and capability_id<>'quick-scrape'" : '';
-    const [active]=await sql(`select id from jobs where helper_id=$1 and user_id=$2 and status in ('dispatched','running')${activeFilter} limit 1`,[helperId,userId]);
+    const shared = vmHelperId() === helperId;
+    const [active]=await sql(`select id from jobs where helper_id=$1 and user_id=$2 and status in ('dispatched','running') limit 1`,[helperId,userId]);
     const idle=input.idle && !active;
     if(leaseLive && !helper.remote_session_id && idle) {
       await sql('update helpers set remote_lease_until=null where id=$1 and user_id=$2',[helperId,userId]);
@@ -122,15 +117,19 @@ export async function remoteHelper(userId:string,helperId:string,input:{
     const result=[];
     for(const session of sessions) {
       const reserved=leaseLive && helper.remote_session_id===session.id;
-      const ready=reserved && idle;
+      const ready=shared || (reserved && idle);
       await sql('update remote_sessions set ready=$3 where id=$1 and user_id=$2',[session.id,userId,ready]);
       // Consume before delivery: a lost response may lose an input but can never replay it.
       const command=ready||session.command?.viewOnly===true?session.command:null;
       if(command) await sql('update remote_sessions set command=null where id=$1 and user_id=$2',[session.id,userId]);
-      result.push({sessionId:session.id,clientId:session.client_id,viewerKey:session.viewer_key,reserved,manual:ready,command,
-        leaseUntil:reserved?new Date(helper.remote_lease_until!).getTime():0});
+      result.push({sessionId:session.id,clientId:session.client_id,viewerKey:session.viewer_key,shared,reserved:!shared && reserved,manual:ready,command,
+        leaseUntil:shared?new Date(session.expires_at).getTime():reserved?new Date(helper.remote_lease_until!).getTime():0});
     }
-    return {sessions:result,manualReserved:leaseLive,leaseUntil:leaseLive?new Date(helper.remote_lease_until!).getTime():0};
+    // Older VM helpers require this per-exchange permission bit to deliver an input.
+    // A zero automation lease allows job polling to continue between commands.
+    const deliveringSharedInput=shared && result.some(session=>session.command && !session.command.viewOnly);
+    return {sessions:result,manualReserved:shared?deliveringSharedInput:leaseLive,
+      leaseUntil:!shared&&leaseLive?new Date(helper.remote_lease_until!).getTime():0};
   });
 }
 export async function remoteControlStatus(userId:string,helperId:string) {

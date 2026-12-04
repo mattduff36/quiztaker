@@ -14,7 +14,8 @@ receives encrypted frames and acknowledgements through an HTTPS event stream.
 The helper uses a separate outbound stream for input notifications while a
 viewer is connected. Database notifications contain no commands or images.
 Both endpoints retain polling for reconnection or missed events. Existing
-pairing, manual-control leases and stale-frame validation still govern input.
+pairing and stale-frame validation still govern input. The pinned VM accepts shared
+viewer input. Unpinned helpers retain exclusive manual-control leases.
 
 ## End-of-session reliability 1.0.52 (18 November 2026)
 
@@ -404,13 +405,13 @@ Set the production-only `VITRIOL_VM_HELPER_ID` to the account's paired VM
 helper UUID. Operations, pairing, and job admission then use that device.
 Use **Operations → View Browser** to see or control the persistent VM browser.
 **Open in new tab** gives the same browser a full-size viewer with Back,
-Forward, Stop, Refresh and an address field. After taking control, click the
+Forward, Stop, Refresh and an address field. Click the
 course image to route keyboard input to the VM. Mouse-wheel scrolling follows
 the pointer. Press F2 to move keyboard focus back to the toolbar.
 The full-size viewer requires helper 1.0.55 or later.
-With helper 1.0.57 or later, taking control in the full-size viewer matches
+On the paired VM, the viewer and Operations share the browser while tasks run. Opening the full-size viewer matches
 the selected VM tab to the viewer area within 360–2560 by 240–2160 CSS
-pixels. Release control to restore the VM's regular viewport. The viewer
+pixels. Closing or reconnecting the viewer leaves the current tab at its fitted size. The viewer
 supports dragging the VM scrollbar as well as scrolling with the mouse wheel.
 Use **VM helper → Create connection** to copy a short-lived prompt into an
 active Codex chat. The hosted exchange accepts one reply for each pending

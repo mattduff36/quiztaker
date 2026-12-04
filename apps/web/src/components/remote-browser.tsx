@@ -4,7 +4,7 @@ import { RefreshCw,Hand,Eye,ArrowDown,ArrowUp,ArrowLeft,ArrowRight,Send,Minimize
 import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,safeRemoteUrl,sameRemoteGeometry,REMOTE_KEYS,REMOTE_VIEWPORT_LIMITS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
 import { readJsonResponse } from '@/lib/operations-readiness';
 import { BrowserPictureInPicture } from './browser-picture-in-picture';
-type Relay={helperKey?:string|null;frame?:SealedRemote|null;manual?:boolean;reserved?:boolean;controlBlocked?:boolean;status?:string;acknowledgedSeq?:number;serverNow?:number;transport?:'stream'|'poll'};
+type Relay={shared?:boolean;helperKey?:string|null;frame?:SealedRemote|null;manual?:boolean;reserved?:boolean;controlBlocked?:boolean;status?:string;acknowledgedSeq?:number;serverNow?:number;transport?:'stream'|'poll'};
 type Endpoint={context:RemoteContext;privateKey:CryptoKey;key?:CryptoKey;frameSeq:number;inputSeq:number};
 type BufferedInput = Extract<RemoteAction,{type:'key'|'type'|'scroll'|'scroll-to'}>;
 type QueuedInput = {tabId:string;url:string;width:number;height:number;action:BufferedInput};
@@ -289,7 +289,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     void input({type:'navigate',url});
   }
   async function minimize() {
-    if((relay.reserved||relay.manual)&&!await control('release'))return;
+    if(!relay.shared&&(relay.reserved||relay.manual)&&!await control('release'))return;
     props.onFloat?.();
   }
   function startPointer(event:PointerEvent<HTMLImageElement>) {
@@ -340,10 +340,10 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
           <input aria-label="VM address" value={address??frame?.geometry.url??''} onChange={event=>setAddress(event.target.value)} onKeyDown={event=>{if(event.key==='Escape')setAddress(null);}} readOnly={!relay.manual} maxLength={4000} spellCheck={false} autoComplete="off" className="min-h-10 min-w-0 flex-1 rounded-l-md px-3 font-mono text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-cyan-700 sm:text-sm"/>
           <button type="submit" aria-label="Go to address" title="Go to address" disabled={!canInput||!address?.trim()} className={tool}><ArrowRight className="size-4"/></button>
         </form>
-        <button ref={controlRef} type="button" disabled={pending||(!relay.reserved&&(!fresh||relay.controlBlocked===true))} onClick={()=>void control(relay.reserved?'release':'control')} className={button}>
+        {relay.shared===false&&<button type="button" disabled={pending||(!relay.reserved&&(!fresh||relay.controlBlocked===true))} onClick={()=>void control(relay.reserved?'release':'control')} className={button}>
           <Hand className="size-4" aria-hidden="true"/>{relay.reserved?'Release control':'Take control'}
-        </button>
-        <button type="button" aria-label="Reconnect viewer" title="Reconnect viewer" onClick={()=>setReconnect(value=>value+1)} className={tool}><RefreshCw className="size-4"/></button>
+        </button>}
+        <button ref={controlRef} type="button" aria-label="Reconnect viewer" title="Reconnect viewer" onClick={()=>setReconnect(value=>value+1)} className={tool}><RefreshCw className="size-4"/></button>
         {relay.manual&&<button type="button" aria-label="Open VM keyboard" title="Open VM keyboard" onClick={()=>keyboardRef.current?.focus({preventScroll:true})} className={tool}><Keyboard className="size-4"/></button>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-slate-700">
@@ -379,11 +379,11 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   return <section aria-labelledby="remote-browser-heading" className={props.floating?'fixed bottom-4 right-3 z-40 w-[min(340px,calc(100vw-24px))] overflow-hidden rounded-xl border border-slate-500 bg-white shadow-lg':'min-w-0 overflow-hidden rounded-xl border border-slate-300 bg-white'}>
     {props.floating?<><header className="flex items-center justify-between px-3 py-1"><h2 id="remote-browser-heading" className="text-sm font-semibold">Live course browser</h2><div className="flex"><button type="button" aria-label="Expand browser preview" onClick={props.onExpand} className="grid min-h-11 min-w-11 place-items-center"><Maximize2 className="size-4"/></button><button type="button" aria-label="Close browser preview" onClick={props.onClose} className="grid min-h-11 min-w-11 place-items-center"><X className="size-4"/></button></div></header>{frame?<button type="button" onClick={props.onExpand} aria-label="Open full browser view" className="block w-full bg-slate-950"><img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live course browser preview" className="mx-auto max-h-[32vh] w-auto max-w-full"/></button>:<p className="p-3 text-sm">{error||'Connecting to the course browser…'}</p>}<p role="status" className="px-3 py-2 text-xs text-slate-600">{!visible?'Preview paused while this app is in the background.':!fresh?'Waiting for a fresh image…':'View only · tap to expand'}</p></>:<>
     <header className="space-y-3 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="remote-browser-heading" className="text-xl font-semibold text-slate-950">Course browser</h2><span role="status" className="flex items-center gap-2 text-sm font-semibold text-cyan-900">{relay.manual?<Hand className="size-4" aria-hidden="true"/>:<Eye className="size-4" aria-hidden="true"/>}{relay.manual?'You have manual control':relay.reserved?'Waiting for automation to stop':'View only'}</span></div>
-      <p className="max-w-2xl text-sm leading-6 text-slate-600">View the helper’s course browser here. Take control to sign in or interact. The browser keeps its window size and zoom.</p>
+      <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="remote-browser-heading" className="text-xl font-semibold text-slate-950">Course browser</h2><span role="status" className="flex items-center gap-2 text-sm font-semibold text-cyan-900">{relay.manual?<Hand className="size-4" aria-hidden="true"/>:<Eye className="size-4" aria-hidden="true"/>}{relay.shared?'Shared browser':relay.manual?'You have manual control':relay.reserved?'Waiting for automation to stop':'View only'}</span></div>
+      <p className="max-w-2xl text-sm leading-6 text-slate-600">{relay.shared?'You and Vitriol can use this browser together.':'View the helper’s course browser here.'}</p>
       <div className="flex flex-wrap gap-2">
-        {relay.reserved?<button type="button" disabled={pending} onClick={()=>void control('release')} className={button}>Release control</button>
-          :<button type="button" disabled={!fresh||pending||relay.controlBlocked===true} onClick={()=>void control('control')} className={button}><Hand className="size-4" aria-hidden="true"/>Take control</button>}
+        {relay.shared===false&&(relay.reserved?<button type="button" disabled={pending} onClick={()=>void control('release')} className={button}>Release control</button>
+          :<button type="button" disabled={!fresh||pending||relay.controlBlocked===true} onClick={()=>void control('control')} className={button}><Hand className="size-4" aria-hidden="true"/>Take control</button>)}
         <button type="button" onClick={()=>setReconnect(value=>value+1)} className={button}><RefreshCw className="size-4" aria-hidden="true"/>Reconnect</button>
         {props.onFloat?<button type="button" disabled={pending} onClick={()=>void minimize()} className={button}><Minimize2 className="size-4" aria-hidden="true"/>Float preview</button>:null}
         {props.canPopOut?<a href={popOutHref} target="_blank" rel="noopener noreferrer" className={button}><ExternalLink className="size-4" aria-hidden="true"/>Open in new tab</a>:null}
@@ -406,10 +406,10 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
       <form onSubmit={event=>{event.preventDefault();void input({type:'type',text});}} className="space-y-2">
         <label className="grid gap-2 text-sm font-semibold text-slate-800">Type or paste into the focused browser field<textarea value={text} onChange={event=>setText(event.target.value)} disabled={!relay.manual} maxLength={4000} rows={2} autoComplete="off" spellCheck={false} className="w-full rounded-md border border-slate-300 bg-white p-3 text-base font-normal"/></label>
         <button type="submit" disabled={!canInput||!text} className={button}><Send className="size-4" aria-hidden="true"/>Send text</button>
-        <p className="text-xs leading-5 text-slate-600">Frames and input are encrypted between this device and the helper. Text is not saved in the Operations draft. Release control when finished; automation stays paused until you resume it.</p>
+        <p className="text-xs leading-5 text-slate-600">Frames and input are encrypted between this device and the helper. Text is not saved in the Operations draft. </p>
       </form>
     </div>
     </>}
-    {frame?<BrowserPictureInPicture jpeg={frame.jpeg} controlsHidden={props.floating} disabled={Boolean(relay.reserved||relay.manual)||!fresh} onOpen={props.onFloat}/>:null}
+    {frame?<BrowserPictureInPicture jpeg={frame.jpeg} controlsHidden={props.floating} disabled={(!relay.shared&&Boolean(relay.reserved||relay.manual))||!fresh} onOpen={props.onFloat}/>:null}
   </section>;
 }

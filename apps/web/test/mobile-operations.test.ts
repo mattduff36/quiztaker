@@ -95,6 +95,38 @@ test('relay ownership precedes cancellation; idle acknowledgement, one controlle
   assert.equal((await view('close')).closed,true);
   assert.equal((await view('close')).closed,true,'disconnect cleanup is idempotent after expiry');
 });
+test('the pinned VM accepts viewer input during work without reserving or pausing Operations', async () => {
+  const store = new MobileStore();
+  const previous = process.env.VITRIOL_VM_HELPER_ID;
+  process.env.VITRIOL_VM_HELPER_ID = store.helperId;
+  try {
+    const viewer = await createRemoteKeys();
+    const helper = await createRemoteKeys();
+    const context = {helperId:store.helperId,sessionId:randomUUID(),clientId:randomUUID()};
+    const view = (action:'open'|'control'|'poll'|'input', extra={}) =>
+      remoteViewer(store.userId,{...context,action,...extra},store);
+    await view('open',{publicKey:viewer.publicKey});
+    store.active = true;
+    const first = await remoteHelper(store.userId,store.helperId,{idle:false,updates:[]},store);
+    assert.equal(first.sessions[0]?.manual,true);
+    assert.equal(first.manualReserved,false);
+    assert.equal((await view('poll')).manual,true);
+    await view('control'); // An already-open older viewer must not pause the session.
+    assert.equal(store.pauses,0);
+    assert.equal(store.helper.remote_lease_until,null);
+    const key = await deriveRemoteKey(viewer.privateKey,helper.publicKey);
+    const command = await sealRemote(key,context,'input',1,{type:'scroll',x:0,y:100});
+    await view('input',{command});
+    const delivery = await remoteHelper(store.userId,store.helperId,{idle:false,updates:[]},store);
+    assert.deepEqual(delivery.sessions[0]?.command,command);
+    assert.equal(delivery.sessions[0]?.shared,true);
+    assert.equal(delivery.manualReserved,true);
+    assert.equal(delivery.leaseUntil,0);
+  } finally {
+    if(previous===undefined)delete process.env.VITRIOL_VM_HELPER_ID;
+    else process.env.VITRIOL_VM_HELPER_ID=previous;
+  }
+});
 test('two client revisions preserve pending edits, ignore stale responses and serialize workflow starts',async()=>{
   const store=new MobileStore(),a=randomUUID(),b=randomUUID(),base={helperId:store.helperId};
   const call=(clientId:string,action:'read'|'edit'|'begin'|'renew'|'end'|'clear-guidance',extra={})=>sharedOperations(store.userId,{...base,clientId,action,...extra},store);
