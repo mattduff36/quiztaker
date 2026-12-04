@@ -197,6 +197,11 @@ function OperationsSession(props:{helperId:string}) {
   const managed=supportsRemoteHelper(context?.helper?.version,64);
   const lifecycleBusy=managed&&Boolean(viewerStatus&&(['starting','closing'].includes(viewerStatus.stage)||lifecycle?.operation==='start-browser'&&['connecting','discovering'].includes(viewerStatus.stage)));
   const closed=managed&&Boolean(viewerStatus?.stage==='closed'||lifecycle?.confirmedClosed);
+  useEffect(()=>{
+    if(!closed)return;
+    setForceCloseOffer(false);
+    setError(current=>/could not confirm that the browser closed|could not end the session/i.test(current)?'':current);
+  },[closed]);
   const [forceCloseOffer, setForceCloseOffer] = useState(false);
   const [queuedUpdateVersion, setQueuedUpdateVersion] = useState<string | null>(null);
   const [updateNote, setUpdateNote] = useState('');
@@ -793,7 +798,7 @@ function OperationsSession(props:{helperId:string}) {
           <button type="button" disabled={operationBusy||lifecycleBusy} onClick={() => void startNewTask()} className="inline-flex min-h-11 items-center gap-1.5 rounded-md bg-slate-950 px-3 text-sm font-semibold text-white hover:bg-cyan-800 disabled:opacity-50"><Plus className="size-4" aria-hidden="true"/>New task</button>
         </div>
       </div>
-      {!freshDraft&&context?.followup&&context.followup.jobId===(displayedJob?.id??context.latestTask?.id) ? <TaskFollowupBar helperId={props.helperId} value={context.followup} paused={activity.paused} onClosing={jobId=>{setClosingJobId(jobId);void load();}}/> : null}
+      {!closed&&!lifecycleBusy&&!freshDraft&&context?.followup&&context.followup.jobId===(displayedJob?.id??context.latestTask?.id) ? <TaskFollowupBar helperId={props.helperId} value={context.followup} paused={activity.paused} onClosing={jobId=>{setClosingJobId(jobId);void load();}}/> : null}
       {taskComplete ? <section role="status" aria-live="polite" className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-emerald-300 bg-emerald-50 px-5 py-4 text-emerald-950"><div><h2 className="flex items-center gap-2 text-lg font-semibold"><Check className="size-5" aria-hidden="true"/>Task complete</h2><p className="mt-1 text-sm">{verifiedTaskComplete ? 'The task result has been verified. You can start your next task.' : 'You marked this task complete. You can start your next task.'}</p></div></section> : null}
       {showConnectionCard ? <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white p-5" aria-labelledby="connection-title">
         <div className="min-w-0 flex-1" aria-live="polite">
