@@ -16,7 +16,8 @@ test('patched matcher supports old callable and modern named APIs', async () => 
 test('matcher uses the fixed upstream implementation for adversarial glob patterns', () => {
   const adapterRequire = createRequire(require.resolve('minimatch'));
   const metadata = adapterRequire('minimatch-modern/package.json');
-  assert.equal(metadata.version, '11.0.5');
+  const pinned = require('./vendor/minimatch-compat/package.json').dependencies['minimatch-modern'];
+  assert.equal(`npm:minimatch@${metadata.version}`, pinned);
   const matcher = new minimatch.Minimatch('a/**/../**/../**/../b', { optimizationLevel: 2 });
   assert.equal(typeof matcher.match('a/b'), 'boolean');
 });
