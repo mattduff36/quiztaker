@@ -409,7 +409,7 @@ function OperationsSession(props:{helperId:string}) {
   useEffect(()=>{if(context?.helper?.is_online)rememberHelperConnection();},[context?.helper?.is_online]);
   const helperReady = !contextError && context?.helper?.is_online === true;
   const snapshotStale = readiness==='connected'&&!foregroundActive&&!guidedBusy&&(context?.helper?.browser_change_token ? context.helper.browser_change_token!==context.session?.browser_change_token : (!context?.session?.updated_at||Date.now()-Date.parse(context.session.updated_at)>SNAPSHOT_STALE_MS));
-  const normalCourseVisible = readiness === 'connected' && !replacingHelper && (!managed||!viewerStatus||viewerStatus.stage==='ready'||foregroundActive||guidedBusy);
+  const normalCourseVisible = readiness === 'connected' && !replacingHelper && !closed && viewerStatus?.stage !== 'closing' && (!managed||!viewerStatus||viewerStatus.stage==='ready'||foregroundActive||guidedBusy);
   const hasCourseTab = Boolean(context?.session?.tabs?.some(tab=>/^https?:\/\//.test(tab.url)));
   const canEndBrowser = helperReady && readiness === 'connected' && !replacingHelper && !closingJobId && !closed && viewerStatus?.stage!=='starting' && viewerStatus?.stage!=='closing';
   const browserReady = readiness === 'connected' && !snapshotStale;
@@ -684,7 +684,7 @@ function OperationsSession(props:{helperId:string}) {
         try {
           const response=await fetch('/api/operations/actions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'plan',helperId:props.helperId,requestId:crypto.randomUUID(),sharedClientId:shared.clientId(),workflowId:shared.workflowId(),capabilityId:'start-browser',capabilityInput:{capabilityId:'start-browser'},confirm:true,source:'manual-capability',targets:[]}),signal:AbortSignal.timeout(20_000)});
           const value=await readJsonResponse<{jobId?:string;plan?:PlanResponse}>(response,'Could not start the VM browser.');
-          const startupId=value.plan?await queueSelectedPlan(value.plan,'start-browser'):value.jobId;
+          const startupId=value.jobId??(value.plan?await queueSelectedPlan(value.plan,'start-browser'):undefined);
           if(!startupId)throw new Error('The helper did not accept the browser startup request.');
           await waitUntil(value=>{
             if(value.activeJob?.id===startupId&&['failed','cancelled','expired'].includes(value.activeJob.status))throw new Error('The helper could not start the VM browser. Check the helper and retry New task.');

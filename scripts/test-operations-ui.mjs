@@ -69,7 +69,7 @@ function reply(path,method,body,now,s){
   if(path==='/api/services/status')return s.statusFailed?{__status:503,error:'Service status is unavailable.'}:{checkedAt:new Date(now).toISOString(),activity:{session:!s.paused&&s.online&&s.connected&&!s.noSession,task:Boolean(s.task&&['queued','running','dispatched'].includes(s.task.status))},helper:{online:s.online,lastSeenAt:new Date(now).toISOString()},browser:{connected:s.connected&&!s.noSession,checkedAt:new Date(now-(s.statusStale?120_000:0)).toISOString()},assistant:{ready:true,source:'personal',provider:'openai'}};
   if(path.startsWith('/api/operations/learning'))return s.memory||{id:null,objective:null,history:[]};
   if(path==='/api/operations/actions'){
-    if(body.capabilityId==='start-browser'){s.startConfirm=body.confirm;s.starts=(s.starts||0)+1;if(s.actionError)return{__status:503,error:'Start unavailable.'};return{jobId:makeJob('start-browser')};}
+    if(body.capabilityId==='start-browser'){s.startConfirm=body.confirm;s.starts=(s.starts||0)+1;if(s.actionError)return{__status:503,error:'Start unavailable.'};return{jobId:makeJob('start-browser'),plan:{planId:'consumed-start-plan'}};}
     if(body.capabilityId==='detect'&&!s.blocked){s.blocked=true;makeJob('list-tabs');return{plan:{planId:'detect-plan'},waitingForJob:true};}
     return{jobId:makeJob(body.capabilityId)};
   }
