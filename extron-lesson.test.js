@@ -16,15 +16,20 @@ test('Extron assessment Start is quiz-only, clicks the observed link and verifie
     const roster=await context.newPage();
     const url='https://svc.extron.com/training/scorm/assessment/5760613';
     const href=`javascript:openLearningObject('${url}', 'toolbar=0,statusbar=0,menubar=0,left=20,top=20,resizable=1,scrollbars=0,height=600,width=789')`;
-    const row=link=>`<tr><th data-label="Lesson Name">Assessment</th><td class="js-status" data-label="Status">Not Started</td><td class="js-type" data-label="Action"><a class="link-primary ei-link-btn link-more js-button-type" href="${link}">Start</a></td></tr>`;
+    const row=(link,title,disabled=false)=>`<tr><th data-label="Lesson Name">${title}</th><td class="js-status" data-label="Status">Not Started</td><td class="js-type" data-label="Action"><a class="link-primary ei-link-btn link-more js-button-type${disabled?' disabled':''}" href="${link}">Start</a></td></tr>`;
     await context.route('**/*',route=>route.fulfill({contentType:'text/html',body:route.request().url()===rosterUrl ?
-      `<table>${[href,href.replace('svc.extron.com','other.invalid'),href.replace('5760613','5760613?extra=1'),href+';other()'].map(row).join('')}</table>
-       <script>function openLearningObject(url,features){window.open(url,'ExtronAssessment',features)}</script>` : '<h1>Training assessment</h1>'}));
+      `<table>${row(href,'Switching')}${row("javascript:openLearningObject('', '')",'Signal Processing',true)}
+       ${[href.replace('svc.extron.com','other.invalid'),href.replace('5760613','5760613?extra=1'),href+';other()'].map(link=>row(link,'Unsupported link')).join('')}</table>
+       <script>function openLearningObject(url,features){window.open(url,'ExtronAssessment',features)}</script>` : '<h1>Training assessment</h1><label><input type="radio">Answer</label>'}));
     await roster.goto(rosterUrl);
-    assert.equal((await readSnapshot(roster,'read')).snapshot.buttons.filter(b=>b.name==='Start').length,0);
+    assert.equal((await readSnapshot(roster,'read')).snapshot.buttons.filter(b=>/^Start/.test(b.name)).length,0);
     const {snapshot,handles}=await readSnapshot(roster,'quiz');
-    const starts=snapshot.buttons.filter(b=>b.name==='Start');
+    const starts=snapshot.buttons.filter(b=>/^Start/.test(b.name));
     assert.equal(starts.length,1);
+    assert.equal(starts[0].name,'Start lesson: Switching');
+    const warnings=snapshot.text.split('\n').find(line=>line.startsWith('Unavailable course controls:'));
+    assert.match(warnings,/Unsupported link/);
+    assert.doesNotMatch(warnings,/Switching|Signal Processing|\bStart: link format/);
     assert.equal(starts[0].kind,'quiz-navigation');
     const watcher=await watchCoursePopup(roster,url);
     await applyAction(roster,{action:'click',targetId:starts[0].id},snapshot,handles,'quiz');
@@ -40,22 +45,22 @@ test('Extron launch follows only known portal and player paths',()=>{
   assert.equal(authorizedExtronPopup('https://www.extron.com/other',playerUrl),false);
 });
 
-test('Extron follows the new player opened through its launcher, ignoring an older player of the same name',async()=>{
+test('Extron waits for the delayed player opened through its assessment launcher, ignoring an older player of the same name',async()=>{
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try {
     const context=await browser.newContext();
     const roster=await context.newPage();
-    const launcher='https://svc.extron.com/training/scorm/resource/LRNO123/crs-lms.htm';
-    await context.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<title>Audio Signals</title>'}));
+    const launcher='https://svc.extron.com/training/scorm/assessment/5760621';
+    await context.route('**/*',route=>route.fulfill({contentType:'text/html',body:route.request().url()===launcher ? '<p>Keep this window open</p>' : '<title>Switching</title>'}));
     await roster.goto(rosterUrl);
     const old=await context.newPage();
     await old.goto(playerUrl);
-    const watcher=await watchCoursePopup(roster);
+    const watcher=await watchCoursePopup(roster,launcher);
     const child=roster.waitForEvent('popup',{timeout:5000});
     await roster.evaluate(url=>window.open(url,'ExtronLaunch'),launcher);
     const launchPage=await child;
     await launchPage.waitForLoadState();
-    await launchPage.evaluate(url=>window.open(url,'ExtronPlayer'),playerUrl);
+    await launchPage.evaluate(url=>setTimeout(()=>window.open(url,'ExtronPlayer'),350),playerUrl);
     const fresh=await watcher.resolve();
     assert.equal(fresh.url(),playerUrl);
     assert.notEqual(fresh,old);

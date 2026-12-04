@@ -357,6 +357,14 @@ async function accessibleName(locator) {
 
 async function controlName(handle) {
   const name = await accessibleName(handle);
+  if (/^(Start|Continue)$/i.test(name)) {
+    const title = await handle.evaluate(el => {
+      if (location.origin !== 'https://www.extron.com' || !/^\/Training\/MyTraining\/Lessons\/$/i.test(location.pathname)
+        || !el.matches('td.js-type[data-label="Action"] a.js-button-type')) return '';
+      return el.closest('tr')?.querySelector('th[data-label="Lesson Name"]')?.innerText.trim() || '';
+    }).catch(() => '');
+    if (title) return `${name} lesson: ${title}`.slice(0,160);
+  }
   if (!name || /^Rectangle \d+$/i.test(name)) {
     const label = await handle.evaluate(el => {
       if (!el.matches('input.acc-shadow-el[data-represents],button.acc-shadow-el[data-represents]')) return '';
@@ -593,6 +601,11 @@ async function readControls(page, role, prefix, navigationOnly, mode = 'read') {
       for (let index = 0; index < elements.length; index += 1) {
         const el = elements[index];
         if (el.matches('[role=combobox],[role=option]')) continue;
+        // On the Extron roster, prerequisite-locked links remain in the DOM
+        // with an empty JS launch and a CSS class instead of native disabled.
+        if (location.origin === 'https://www.extron.com' && /^\/Training\/MyTraining\/Lessons\/$/i.test(location.pathname)
+          && el.matches('td.js-type[data-label="Action"] a.js-button-type')
+          && (el.closest('[disabled],[aria-disabled=true],.disabled') || getComputedStyle(el).pointerEvents === 'none')) continue;
         // Rise keeps earlier quiz cards mounted after advancing.
         const quizCard = el.closest('.quiz-card');
         if (quizCard && (!quizCard.classList.contains('quiz-card--active') || el.getAttribute('aria-disabled') === 'true')) continue;
@@ -703,7 +716,7 @@ async function readControls(page, role, prefix, navigationOnly, mode = 'read') {
       }, assessmentLaunch.source).catch(() => ({safe:false,postback:false}));
       if (link.assessment) extronAssessmentLinks.set(handle,link);
       if (!link.safe) {
-        if (/^(?:launch|start|continue)(?: course| module)?$/i.test(name) && unavailable.length < 8) unavailable.push(`${name}: link format is not supported safely; open it manually, then resume.`);
+        if (/^(?:launch|start|continue)(?:(?: course| module)| lesson: .+)?$/i.test(name) && unavailable.length < 8) unavailable.push(`${name}: link format is not supported safely; open it manually, then resume.`);
         continue;
       }
       const submits = await isSubmitControl(handle);
@@ -1336,7 +1349,9 @@ async function applyAction(page, action, snapshot, handles, mode = 'read') {
   if (action.action === 'click') {
     const assessment = extronAssessmentLinks.get(handle);
     if (assessment && (mode !== 'quiz' || !extronRosterUrl.test(page.url()) ||
-      (await handle.getAttribute('href'))?.trim() !== assessment.href)) {
+      !await handle.evaluate((el,href) => el.getAttribute('href')?.trim() === href
+        && !el.closest('[disabled],[aria-disabled=true],.disabled') && getComputedStyle(el).pointerEvents !== 'none'
+        && /^(Not Started|Incomplete)$/i.test(el.closest('tr')?.querySelector('td.js-status[data-label="Status"]')?.innerText.trim() || ''), assessment.href))) {
       throw new CourseControlBlocked('The Extron assessment launch changed; inspect the current roster.');
     }
     await protectSabaPopups(page);
