@@ -1,7 +1,7 @@
 'use client';
 import { useId,useEffect,useEffectEvent,useRef,useState,type PointerEvent } from 'react';
 import {browserStage,browserStageLabel,type BrowserLifecycle,type BrowserStage,type BrowserIntent} from '@/lib/browser-lifecycle';
-import { LoaderCircle,RefreshCw,Hand,PictureInPicture2,Ellipsis,ArrowLeft,ArrowRight,Minimize2,Maximize2,ExternalLink,Square,X,Keyboard } from 'lucide-react';
+import { ChevronDown,LoaderCircle,RefreshCw,Hand,PictureInPicture2,Ellipsis,ArrowLeft,ArrowRight,Minimize2,Maximize2,ExternalLink,Square,X,Keyboard } from 'lucide-react';
 import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,safeRemoteUrl,sameRemoteGeometry,REMOTE_KEYS,REMOTE_VIEWPORT_LIMITS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
 import { readJsonResponse } from '@/lib/operations-readiness';
 import { BrowserPictureInPicture } from './browser-picture-in-picture';
@@ -21,7 +21,54 @@ function browserPoint(frame:RemoteFrame,image:HTMLImageElement,x:number,y:number
 
 export type ViewedTab = {id:string;url:string;title:string};
 
-export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifecycle;onStage?:(stage:BrowserStage,imageAt:number|null)=>void;onDiscover?:()=>void;selectedCdpTargetId?:string;onManual?:()=>void;onViewedTab?:(tab:ViewedTab|null)=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canCloseTab?:boolean;canPopOut?:boolean;responsive?:boolean;fitLargeViewport?:boolean}) {
+type ViewerProps = {helperId:string;lifecycle?:BrowserLifecycle;onStage?:(stage:BrowserStage,imageAt:number|null)=>void;onDiscover?:()=>void;selectedCdpTargetId?:string;onManual?:()=>void;onViewedTab?:(tab:ViewedTab|null)=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canCloseTab?:boolean;canPopOut?:boolean;responsive?:boolean;fitLargeViewport?:boolean};
+
+export function RemoteBrowserView(props: ViewerProps) {
+  const panelId = useId();
+  const [expanded, setExpanded] = useState(true);
+  useEffect(() => {
+    if (!navigator.locks) return;
+    const name = 'vitriol-separate-viewer-' + props.helperId;
+    if (props.fullPage) {
+      // Chrome releases the shared lock even if a viewer tab crashes.
+      let release = () => {};
+      const lifetime = new Promise<void>(resolve => { release = resolve; });
+      void navigator.locks.request(name, { mode: 'shared' }, () => lifetime);
+      return release;
+    }
+
+    let active = true;
+    let separateOpen = false;
+    const check = async () => {
+      const locks = await navigator.locks.query();
+      const open = locks.held?.some(lock => lock.name === name) ?? false;
+      if (active && open !== separateOpen) {
+        separateOpen = open;
+        setExpanded(!open);
+      }
+    };
+    void check();
+    const timer = window.setInterval(check, 1500);
+    window.addEventListener('focus', check);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', check);
+    };
+  }, [props.helperId, props.fullPage]);
+
+  if (props.fullPage) return <Viewer {...props}/>;
+  return <div className="min-w-0">
+    <button type="button" aria-expanded={expanded} aria-controls={panelId}
+      onClick={() => setExpanded(value => !value)}
+      className="flex min-h-11 w-full items-center justify-between rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold">
+      Course browser <ChevronDown aria-hidden="true" className={expanded ? 'size-4 rotate-180' : 'size-4'}/>
+    </button>
+    <div id={panelId} hidden={!expanded}><Viewer {...props}/></div>
+  </div>;
+}
+
+function Viewer(props: ViewerProps) {
   const pipFormId=useId();
   const [receivedFrame,setFrame]=useState<RemoteFrame|null>(null);
   const [intent,setIntent]=useState<BrowserIntent|null>(null);
