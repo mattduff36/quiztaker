@@ -27,7 +27,7 @@ export const browserLifecycleSql = `(select jsonb_build_object(
   'connected',coalesce(h.browser_change_token<>'offline' and b.cdp_connected,false),
   'discoveredAt',case when b.updated_at>=j.created_at and jsonb_array_length(b.tabs)>0 and b.cdp_connected then coalesce((
     select t.finished_at from jobs t where t.user_id=h.user_id and t.helper_id=h.id and t.status='completed'
-      and t.created_at>=j.created_at and (t.capability_id='list-tabs' or t.capability_id='start-browser' and b.browser_change_token=h.browser_change_token)
+      and t.created_at>=j.created_at and t.capability_id in ('list-tabs','start-browser')
       and jsonb_typeof(t.result->'result'->'browserSession'->'tabs')='array'
       and t.result->'result'->'browserSession'->'tabs' <> '[]'::jsonb
     order by t.created_at,t.id limit 1),case when h.browser_change_token is null or b.browser_change_token=h.browser_change_token then b.updated_at end) end)

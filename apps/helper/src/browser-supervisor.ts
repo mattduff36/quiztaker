@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { join, resolve } from 'node:path';
 import { ensureHelperDirectories, getAutomationRoot, getHelperHome } from './config.js';
-import { rotateBrowserSession } from './browser-session.js';
+import { replaceBrowserSession, rotateBrowserSession } from './browser-session.js';
 
 interface SupervisorState {
   pid?: number;
@@ -131,7 +131,13 @@ export async function cdpReady(): Promise<boolean> {
     const response=await fetch(`http://127.0.0.1:${cdpPort()}/json/list`,{signal:AbortSignal.timeout(2500)});
     if (!response.ok) return false;
     const targets:unknown=await response.json();
-    return Array.isArray(targets) && targets.some(target=>target?.type==='page' && typeof target.webSocketDebuggerUrl==='string');
+    if(!Array.isArray(targets))return false;
+    const pages=targets.filter(target=>target?.type==='page'&&typeof target.webSocketDebuggerUrl==='string'
+      &&typeof target.id==='string'&&/^[a-z0-9_-]{1,200}$/i.test(target.id)
+      &&typeof target.title==='string'&&typeof target.url==='string');
+    if(!pages.length)return false;
+    replaceBrowserSession(pages.map((page,index)=>({index,title:page.title,url:page.url,cdpTargetId:page.id})));
+    return true;
   } catch { return false; }
 }
 

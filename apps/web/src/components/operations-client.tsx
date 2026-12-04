@@ -411,7 +411,7 @@ function OperationsSession(props:{helperId:string}) {
   const snapshotStale = readiness==='connected'&&!foregroundActive&&!guidedBusy&&(context?.helper?.browser_change_token ? context.helper.browser_change_token!==context.session?.browser_change_token : (!context?.session?.updated_at||Date.now()-Date.parse(context.session.updated_at)>SNAPSHOT_STALE_MS));
   const normalCourseVisible = readiness === 'connected' && !replacingHelper && (!managed||!viewerStatus||viewerStatus.stage==='ready'||foregroundActive||guidedBusy);
   const hasCourseTab = Boolean(context?.session?.tabs?.some(tab=>/^https?:\/\//.test(tab.url)));
-  const canEndBrowser = helperReady && readiness === 'connected' && !replacingHelper && !closingJobId && !closed && !lifecycleBusy;
+  const canEndBrowser = helperReady && readiness === 'connected' && !replacingHelper && !closingJobId && !closed && viewerStatus?.stage!=='starting' && viewerStatus?.stage!=='closing';
   const browserReady = readiness === 'connected' && !snapshotStale;
   // Guided Start obtains fresh signed tabs/detection before a course action.
   // An advisory inventory mismatch must not prevent reaching that check.
