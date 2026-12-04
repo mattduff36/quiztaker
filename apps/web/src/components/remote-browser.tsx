@@ -4,7 +4,7 @@ import { RefreshCw,Hand,Eye,ArrowDown,ArrowUp,ArrowLeft,ArrowRight,Send,Minimize
 import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,safeRemoteUrl,sameRemoteGeometry,REMOTE_KEYS,REMOTE_VIEWPORT_LIMITS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
 import { readJsonResponse } from '@/lib/operations-readiness';
 import { BrowserPictureInPicture } from './browser-picture-in-picture';
-type Relay={shared?:boolean;helperKey?:string|null;frame?:SealedRemote|null;manual?:boolean;reserved?:boolean;controlBlocked?:boolean;status?:string;acknowledgedSeq?:number;serverNow?:number;transport?:'stream'|'poll'};
+type Relay={browserClosed?:boolean;shared?:boolean;helperKey?:string|null;frame?:SealedRemote|null;manual?:boolean;reserved?:boolean;controlBlocked?:boolean;status?:string;acknowledgedSeq?:number;serverNow?:number;transport?:'stream'|'poll'};
 type Endpoint={context:RemoteContext;privateKey:CryptoKey;key?:CryptoKey;frameSeq:number;inputSeq:number};
 type BufferedInput = Extract<RemoteAction,{type:'key'|'type'|'scroll'|'scroll-to'}>;
 type QueuedInput = {tabId:string;url:string;width:number;height:number;action:BufferedInput};
@@ -19,7 +19,7 @@ function browserPoint(frame:RemoteFrame,image:HTMLImageElement,x:number,y:number
 }
 
 export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:string;onManual?:()=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canPopOut?:boolean;responsive?:boolean;fitLargeViewport?:boolean}) {
-  const [frame,setFrame]=useState<RemoteFrame|null>(null);
+  const [receivedFrame,setFrame]=useState<RemoteFrame|null>(null);
   const [relay,setRelay]=useState<Relay>({});
   const [error,setError]=useState('');
   const [actionError,setActionError]=useState('');
@@ -67,7 +67,11 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     return value;
   }
   useEffect(()=>{
-    const changed=()=>setVisible(document.visibilityState==='visible');
+    const changed=()=>{
+      const shown=document.visibilityState==='visible';
+      setVisible(shown);
+      if(!shown)setFrame(null);
+    };
     document.addEventListener('visibilitychange',changed);
     return()=>document.removeEventListener('visibilitychange',changed);
   },[]);
@@ -90,11 +94,18 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
         const currentState=stamp>=lastState;
         acknowledged=Math.max(acknowledged,Number(value.acknowledgedSeq??0));
         if(currentState){
-          if(!value.helperKey&&Date.now()-openedAt>12_000)throw new Error('No private-browser response from the helper. Connect the compatible helper release, then reconnect.');
+          if(!value.browserClosed&&!value.helperKey&&Date.now()-openedAt>12_000)throw new Error('No private-browser response from the helper. Connect the compatible helper release, then reconnect.');
           serverClock.current={epoch:stamp,receivedAt:performance.now()};
         }
+        if(!currentState)return;
+        if(value.browserClosed){
+          queue.current=[];preferred.current=undefined;lastViewedTab.current=null;selectedTab.current=null;
+          pointerStart.current=null;minimumFrame.current=0;resizeAttempt.current={key:'',count:0};
+          setFrame(null);setText('');setAddress(null);setScrollDraft(null);setUncertain(false);
+          setActionError('');setCommandSeq(0);
+        }
         if(value.helperKey&&!current.key)current.key=await deriveRemoteKey(current.privateKey,value.helperKey);
-        if(value.frame&&current.key&&value.frame.seq>current.frameSeq) {
+        if(!value.browserClosed&&value.frame&&current.key&&value.frame.seq>current.frameSeq) {
           const image=await openRemote<RemoteFrame>(current.key,current.context,'frame',value.frame,current.frameSeq,relayNow());
           if(disposed)return;
           if(!image.jpeg||image.jpeg.length>650_000||!Array.isArray(image.tabs)||image.tabs.length>100)throw new Error('Invalid browser image');
@@ -107,7 +118,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
             selectedTab.current=null;
           }
         }
-        if(disposed||!currentState)return;
+        if(disposed)return;
         if(Number(value.acknowledgedSeq??0)>=current.inputSeq&&value.status?.startsWith('Action not confirmed')){
           selectedTab.current=null;
           if(queue.current.length){queue.current=[];setActionError('The last action was not confirmed. Pending keyboard and mouse input was cleared.');}
@@ -124,7 +135,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
       try{
         const value=await request(current.context,streamActive?'keepalive':'poll');
         await consume(value,streamActive?'stream':'poll');
-      }catch(cause){if(!disposed&&document.visibilityState!=='hidden'){setRelay(value=>({...value,manual:false}));setError(cause instanceof Error?cause.message:'Browser disconnected. Reconnect to retry.');}}
+      }catch(cause){if(!disposed&&document.visibilityState!=='hidden'){setRelay(value=>({...value,manual:false,browserClosed:false}));setError(cause instanceof Error?cause.message:'Browser disconnected. Reconnect to retry.');}}
       finally{if(!disposed)timer=setTimeout(()=>void poll(),streaming()?3200:current.inputSeq>acknowledged?300:800);}
     }
     async function open() {
@@ -161,7 +172,9 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
       if(current)void request(current.context,'close',{},true).catch(()=>{});
     };
   },[props.helperId,reconnect,visible]);
-  const fresh=Boolean(frame&&relayNow()-frame.capturedAt<8000&&!error);
+  const frame=visible&&!error&&!relay.browserClosed&&receivedFrame&&relayNow()-receivedFrame.capturedAt<8000?receivedFrame:null;
+  const fresh=Boolean(frame);
+  const emptyMessage=relay.browserClosed?'The VM browser is closed.':error||'Waiting for a live browser image.';
   const waiting=commandSeq>Number(relay.acknowledgedSeq??0);
   useEffect(()=>{if(waiting&&sentAt.current&&clock-sentAt.current>12_000)setUncertain(true);},[waiting,clock]);
   const updatedFrame=commandSeq===0||Boolean(endpoint.current&&endpoint.current.frameSeq>minimumFrame.current);
@@ -342,18 +355,18 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
           <button type="button" aria-label="Refresh" title="Refresh" disabled={!canInput} onClick={()=>void input({type:'reload'})} className={tool}><RefreshCw className="size-4"/></button>
         </div>
         <form className="order-last flex min-w-0 flex-[1_0_100%] rounded-md border border-slate-300 bg-white sm:order-none sm:flex-1" onSubmit={event=>{event.preventDefault();navigate();}}>
-          <input aria-label="VM address" value={address??frame?.geometry.url??''} onChange={event=>setAddress(event.target.value)} onKeyDown={event=>{if(event.key==='Escape')setAddress(null);}} readOnly={!relay.manual} maxLength={4000} spellCheck={false} autoComplete="off" className="min-h-10 min-w-0 flex-1 rounded-l-md px-3 font-mono text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-cyan-700 sm:text-sm"/>
+          <input aria-label="VM address" value={frame?(address??frame.geometry.url):''} onChange={event=>setAddress(event.target.value)} onKeyDown={event=>{if(event.key==='Escape')setAddress(null);}} readOnly={!relay.manual||!frame} maxLength={4000} spellCheck={false} autoComplete="off" className="min-h-10 min-w-0 flex-1 rounded-l-md px-3 font-mono text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-cyan-700 sm:text-sm"/>
           <button type="submit" aria-label="Go to address" title="Go to address" disabled={!canInput||!address?.trim()} className={tool}><ArrowRight className="size-4"/></button>
         </form>
         {relay.shared===false&&<button type="button" disabled={pending||(!relay.reserved&&(!fresh||relay.controlBlocked===true))} onClick={()=>void control(relay.reserved?'release':'control')} className={button}>
           <Hand className="size-4" aria-hidden="true"/>{relay.reserved?'Release control':'Take control'}
         </button>}
         <button ref={controlRef} type="button" aria-label="Reconnect viewer" title="Reconnect viewer" onClick={()=>setReconnect(value=>value+1)} className={tool}><RefreshCw className="size-4"/></button>
-        {relay.manual&&<button type="button" aria-label="Open VM keyboard" title="Open VM keyboard" onClick={()=>keyboardRef.current?.focus({preventScroll:true})} className={tool}><Keyboard className="size-4"/></button>}
+        {frame&&relay.manual&&<button type="button" aria-label="Open VM keyboard" title="Open VM keyboard" onClick={()=>keyboardRef.current?.focus({preventScroll:true})} className={tool}><Keyboard className="size-4"/></button>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-slate-700">
         {frame&&<label className="flex max-w-full items-center gap-2 font-semibold">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-8 min-w-0 max-w-[min(440px,65vw)] truncate rounded border border-slate-300 bg-white px-2 font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>}
-        <p role="status">{error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.status?.includes('not confirmed')||relay.status==='Download started on the VM.'?relay.status:relay.manual?'Click the page to type. F2 returns to the toolbar.':relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
+        <p role="status">{relay.browserClosed?'The VM browser is closed.':error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.status?.includes('not confirmed')||relay.status==='Download started on the VM.'?relay.status:!frame?emptyMessage:relay.manual?'Click the page to type. F2 returns to the toolbar.':relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
       </div>
     </header>
     <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden bg-slate-950 focus-within:ring-2 focus-within:ring-inset focus-within:ring-cyan-400" style={{containerType:'size'}}>
@@ -361,8 +374,8 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
         className={`absolute inset-0 m-auto h-auto max-h-full max-w-full select-none ${relay.manual?'touch-none cursor-default':''}`}
         style={{width:`min(100cqw, calc(100cqh * ${frame.geometry.width/frame.geometry.height}))`}}
         onPointerDown={startPointer} onPointerCancel={cancelPointer} onPointerUp={endPointer}/>
-        :<p className="p-6 text-sm text-white">Waiting for a live browser image.</p>}
-      <textarea ref={keyboardRef} aria-label="Type into the VM browser" className="sr-only text-base" disabled={!relay.manual} autoComplete="off" spellCheck={false}
+        :<p className="p-6 text-sm text-white">{emptyMessage}</p>}
+      <textarea ref={keyboardRef} aria-label="Type into the VM browser" className="sr-only text-base" disabled={!relay.manual||!frame} autoComplete="off" spellCheck={false}
         onKeyDown={event=>{
           if(event.key==='F2'){event.preventDefault();controlRef.current?.focus();return;}
           if(event.nativeEvent.isComposing||event.metaKey||event.altKey)return;
@@ -382,9 +395,9 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     </div>
   </section>;
   return <section aria-labelledby="remote-browser-heading" className={props.floating?'fixed bottom-4 right-3 z-40 w-[min(340px,calc(100vw-24px))] overflow-hidden rounded-xl border border-slate-500 bg-white shadow-lg':'min-w-0 overflow-hidden rounded-xl border border-slate-300 bg-white'}>
-    {props.floating?<><header className="flex items-center justify-between px-3 py-1"><h2 id="remote-browser-heading" className="text-sm font-semibold">Live course browser</h2><div className="flex"><button type="button" aria-label="Expand browser preview" onClick={props.onExpand} className="grid min-h-11 min-w-11 place-items-center"><Maximize2 className="size-4"/></button><button type="button" aria-label="Close browser preview" onClick={props.onClose} className="grid min-h-11 min-w-11 place-items-center"><X className="size-4"/></button></div></header>{frame?<button type="button" onClick={props.onExpand} aria-label="Open full browser view" className="block w-full bg-slate-950"><img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live course browser preview" className="mx-auto max-h-[32vh] w-auto max-w-full"/></button>:<p className="p-3 text-sm">{error||'Connecting to the course browser…'}</p>}<p role="status" className="px-3 py-2 text-xs text-slate-600">{!visible?'Preview paused while this app is in the background.':!fresh?'Waiting for a fresh image…':'View only · tap to expand'}</p></>:<>
+    {props.floating?<><header className="flex items-center justify-between px-3 py-1"><h2 id="remote-browser-heading" className="text-sm font-semibold">Live course browser</h2><div className="flex"><button type="button" aria-label="Expand browser preview" onClick={props.onExpand} className="grid min-h-11 min-w-11 place-items-center"><Maximize2 className="size-4"/></button><button type="button" aria-label="Close browser preview" onClick={props.onClose} className="grid min-h-11 min-w-11 place-items-center"><X className="size-4"/></button></div></header>{frame?<button type="button" onClick={props.onExpand} aria-label="Open full browser view" className="block w-full bg-slate-950"><img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live course browser preview" className="mx-auto max-h-[32vh] w-auto max-w-full"/></button>:<p className="p-3 text-sm">{emptyMessage}</p>}<p role="status" className="px-3 py-2 text-xs text-slate-600">{relay.browserClosed?'VM browser closed':!visible?'Preview paused while this app is in the background.':!fresh?'Waiting for a fresh image…':'View only · tap to expand'}</p></>:<>
     <header className="space-y-3 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="remote-browser-heading" className="text-xl font-semibold text-slate-950">Course browser</h2><span role="status" className="flex items-center gap-2 text-sm font-semibold text-cyan-900">{relay.manual?<Hand className="size-4" aria-hidden="true"/>:<Eye className="size-4" aria-hidden="true"/>}{relay.shared?'Shared browser':relay.manual?'You have manual control':relay.reserved?'Waiting for automation to stop':'View only'}</span></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="remote-browser-heading" className="text-xl font-semibold text-slate-950">Course browser</h2><span role="status" className="flex items-center gap-2 text-sm font-semibold text-cyan-900">{relay.manual?<Hand className="size-4" aria-hidden="true"/>:<Eye className="size-4" aria-hidden="true"/>}{relay.browserClosed?'VM browser closed':relay.shared?'Shared browser':relay.manual?'You have manual control':relay.reserved?'Waiting for automation to stop':'View only'}</span></div>
       <p className="max-w-2xl text-sm leading-6 text-slate-600">{relay.shared?'You and Vitriol can use this browser together.':'View the helper’s course browser here.'}</p>
       <div className="flex flex-wrap gap-2">
         {relay.shared===false&&(relay.reserved?<button type="button" disabled={pending} onClick={()=>void control('release')} className={button}>Release control</button>
@@ -403,13 +416,13 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
       {/* The image uses its intrinsic aspect ratio; taps map to existing CSS pixels, never device emulation. */}
       {frame?<img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="Live view of the selected course browser tab" draggable={false}
         onPointerDown={startPointer} onPointerCancel={cancelPointer} onPointerUp={endPointer}
-        className={`block h-auto w-full select-none ${relay.manual?'touch-none':''} ${canInput?'cursor-crosshair':'cursor-default'}`}/>:<p className="p-6 text-sm text-slate-200">Waiting for a live browser image. Keep Vitriol Helper connected.</p>}
+        className={`block h-auto w-full select-none ${relay.manual?'touch-none':''} ${canInput?'cursor-crosshair':'cursor-default'}`}/>:<p className="p-6 text-sm text-slate-200">{emptyMessage}</p>}
     </div>
     <div className="space-y-4 p-4 sm:p-6">
       <div aria-label="Browser navigation" className="flex flex-wrap gap-2"><button type="button" disabled={!canInput} onClick={()=>void input({type:'back'})} className={button}><ArrowLeft className="size-4" aria-hidden="true"/>Back</button><button type="button" disabled={!canInput} onClick={()=>void input({type:'forward'})} className={button}><ArrowRight className="size-4" aria-hidden="true"/>Forward</button><button type="button" disabled={!canInput} onClick={()=>void input({type:'reload'})} className={button}><RefreshCw className="size-4" aria-hidden="true"/>Refresh</button></div>
       <div className="flex flex-wrap gap-2"><button type="button" disabled={!canInput} onClick={()=>void input({type:'scroll',x:0,y:-500})} className={button}><ArrowUp className="size-4" aria-hidden="true"/>Scroll up</button><button type="button" disabled={!canInput} onClick={()=>void input({type:'scroll',x:0,y:500})} className={button}><ArrowDown className="size-4" aria-hidden="true"/>Scroll down</button><label className="sr-only" htmlFor="remote-key">Send a key</label><select id="remote-key" aria-label="Send a key" disabled={!canInput} value="" onChange={event=>void input({type:'key',key:event.target.value})} className="min-h-11 rounded-md border border-slate-300 bg-white px-3 text-base"><option value="" disabled>Send a key…</option>{REMOTE_KEYS.map(key=><option key={key}>{key}</option>)}</select></div>
       <form onSubmit={event=>{event.preventDefault();void input({type:'type',text});}} className="space-y-2">
-        <label className="grid gap-2 text-sm font-semibold text-slate-800">Type or paste into the focused browser field<textarea value={text} onChange={event=>setText(event.target.value)} disabled={!relay.manual} maxLength={4000} rows={2} autoComplete="off" spellCheck={false} className="w-full rounded-md border border-slate-300 bg-white p-3 text-base font-normal"/></label>
+        <label className="grid gap-2 text-sm font-semibold text-slate-800">Type or paste into the focused browser field<textarea value={text} onChange={event=>setText(event.target.value)} disabled={!relay.manual||!frame} maxLength={4000} rows={2} autoComplete="off" spellCheck={false} className="w-full rounded-md border border-slate-300 bg-white p-3 text-base font-normal"/></label>
         <button type="submit" disabled={!canInput||!text} className={button}><Send className="size-4" aria-hidden="true"/>Send text</button>
         <p className="text-xs leading-5 text-slate-600">Frames and input are encrypted between this device and the helper. Text is not saved in the Operations draft. </p>
       </form>

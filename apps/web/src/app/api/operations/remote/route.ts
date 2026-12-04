@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { hasValidRequestOrigin } from '@/lib/security';
-import { remoteViewer } from '@/lib/remote-relay';
+import { browserClosedSql, remoteViewer } from '@/lib/remote-relay';
 import { boundedJson } from '@/lib/bounded-json';
 import { isOperationalHelper, vmHelperId } from '@/lib/helper-policy';
 import { relayChannel, relayStream } from '@/lib/remote-stream';
@@ -29,7 +29,7 @@ export async function GET(request: Request) {
   let sequence = 0;
   return relayStream(request, relayChannel('v', sessionId), async client => {
     const { rows: [session] } = await client.query(
-      `select s.helper_key, s.ready, s.frame_seq, s.acknowledged_seq, s.status,
+      `select s.helper_key, s.ready, s.frame_seq, s.acknowledged_seq, s.status, ${browserClosedSql} as browser_closed,
           case when s.frame_seq > $5 and (s.frame->>'expiresAt')::bigint > extract(epoch from clock_timestamp()) * 1000
             then s.frame end as frame,
           coalesce(h.remote_session_id = s.id and h.remote_lease_until > clock_timestamp(), false) as reserved,
@@ -42,8 +42,8 @@ export async function GET(request: Request) {
     if (!session) return null;
     if (session.frame) sequence = Number(session.frame_seq);
     return {
-      helperKey: session.helper_key, frame: session.frame, acknowledgedSeq: Number(session.acknowledged_seq),
-      shared, manual: (shared || session.reserved) && session.ready, reserved: !shared && session.reserved, controlBlocked: !shared && session.blocked,
+      helperKey: session.helper_key, browserClosed:session.browser_closed, frame:session.browser_closed?null:session.frame, acknowledgedSeq: Number(session.acknowledged_seq),
+      shared, manual: !session.browser_closed && (shared || session.reserved) && session.ready, reserved: !shared && session.reserved, controlBlocked: !shared && session.blocked,
       status: session.status, serverNow: Date.now(),
     };
   });

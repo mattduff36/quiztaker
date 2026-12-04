@@ -7,7 +7,7 @@ export class MobileStore {
   remote=new Map<string,Record<string,unknown>>();
   draft:Record<string,unknown>|null=null;
   requests=new Map<string,Record<string,unknown>>();
-  helper:{remote_session_id:string|null;remote_lease_until:string|null}={remote_session_id:null,remote_lease_until:null};
+  helper:{remote_session_id:string|null;remote_lease_until:string|null;browser_closed?:boolean}={remote_session_id:null,remote_lease_until:null};
   active=false;
   paused=false;
   pauses=0;

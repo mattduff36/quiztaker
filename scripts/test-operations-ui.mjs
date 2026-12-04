@@ -170,9 +170,10 @@ try{
     const jpeg=(await sharp({create:{width:720,height:480,channels:3,background:'#d4d4d8'}}).jpeg().toBuffer()).toString('base64');
     const geometry={width:720,height:480,dpr:1,scrollX:0,scrollY:0,url:'https://example.invalid/course'};
     const actions=[];
-    let context,key,acknowledgedSeq=0,frameSeq=0,tabId='course',connections=0;
+    let context,key,acknowledgedSeq=0,frameSeq=0,tabId='course',connections=0,closed=false,disconnected=false;
     await page.route('**/api/operations/remote*',async route=>{
       if(route.request().method()==='GET')return route.fulfill({status:503});
+      if(disconnected)return route.fulfill({status:503,json:{error:'Fixture relay disconnected.'}});
       const {helperId,sessionId,clientId,action,publicKey,command}=route.request().postDataJSON();
       if(action==='open'){
         if(++connections>1){tabId='blank';acknowledgedSeq=0;}
@@ -190,7 +191,7 @@ try{
       const frame=await sealRemote(key,context,'frame',++frameSeq,{
         frameId:`frame-${frameSeq}`,tabId,capturedAt:now,jpeg,geometry,tabs:[{id:'course',title:'Course'},{id:'blank',title:''}],
       },now);
-      await route.fulfill({json:{helperKey:helper.publicKey,serverNow:now,shared:true,manual:true,reserved:false,acknowledgedSeq,frame}});
+      await route.fulfill({json:{helperKey:helper.publicKey,serverNow:now,browserClosed:closed,shared:true,manual:!closed,reserved:false,acknowledgedSeq,frame}});
     });
     await page.goto(url+'/course-browser-test');
     await expect(page.getByRole('button',{name:'Take control'})).toHaveCount(0);
@@ -216,6 +217,19 @@ try{
     await page.getByRole('button',{name:'Reconnect viewer'}).tap();
     await expect.poll(()=>actions.some(action=>action.type==='select-tab'&&action.targetId==='course')).toBe(true);
     await expect(page.getByRole('combobox',{name:'VM tab'})).toHaveValue('course');
+    closed=true;
+    await expect(page.getByRole('status')).toHaveText('The VM browser is closed.');
+    await expect(view).toHaveCount(0);
+    await expect(page.getByRole('combobox',{name:'VM tab'})).toHaveCount(0);
+    await expect(page.getByLabel('VM address')).toHaveValue('');
+    closed=false;
+    await expect(view).toBeVisible();
+    disconnected=true;
+    await expect(page.getByRole('status')).toContainText('Fixture relay disconnected.');
+    await expect(view).toHaveCount(0);
+    await expect(page.getByLabel('VM address')).toHaveValue('');
+    disconnected=false;
+    await expect(view).toBeVisible();
     await page.close();
   }
   console.log('PASS phone-width VM viewer sends encrypted touch scroll, tap and text input.');

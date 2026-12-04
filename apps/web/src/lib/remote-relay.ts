@@ -9,10 +9,20 @@ export interface RemoteRow {
   ready: boolean; frame: SealedRemote | null; frame_seq: number; command: (SealedRemote & {viewOnly?:boolean}) | null;
   command_seq: number; acknowledged_seq: number; status: string; expires_at: string;
 }
-async function ownHelper(sql: SqlQuery, userId: string, helperId: string) {
+// Only a verified close is authoritative. A missed heartbeat or capture failure is transient.
+export const browserClosedSql = `case when h.browser_change_token='offline' and not exists (
+  select 1 from browser_sessions b where b.user_id=h.user_id and b.helper_id=h.id
+    and b.closed_at is null and b.cdp_connected
+) then coalesce((
+  select j.capability_id='close-browser' and j.result->'result'->>'closed'='true'
+  from jobs j where j.user_id=h.user_id and j.helper_id=h.id and j.status='completed'
+    and j.capability_id in ('start-browser','close-browser')
+  order by j.created_at desc limit 1
+), false) else false end`;
+async function ownHelper(sql: SqlQuery, userId: string, helperId: string, readBrowserState=false) {
   if (!isOperationalHelper(helperId)) throw new Error('Choose the active VM helper.');
-  const [helper] = await sql<{ remote_session_id: string | null; remote_lease_until: string | null }>(
-    'select remote_session_id,remote_lease_until from helpers where id=$1 and user_id=$2 and revoked_at is null for update', [helperId,userId]);
+  const [helper] = await sql<{ remote_session_id: string | null; remote_lease_until: string | null; browser_closed:boolean }>(
+    `select remote_session_id,remote_lease_until,${readBrowserState?browserClosedSql:'false'} as browser_closed from helpers h where id=$1 and user_id=$2 and revoked_at is null for update of h`, [helperId,userId]);
   if (!helper) throw new Error('Helper not found');
   return helper;
 }
@@ -37,7 +47,7 @@ export async function remoteViewer(userId: string, input: {
     await deps.pause(userId,input.helperId);
   }
   return deps.transaction(async sql => {
-    const helper = await ownHelper(sql,userId,input.helperId);
+    const helper = await ownHelper(sql,userId,input.helperId,true);
     await prune(sql,input.helperId,userId);
     if (input.action === 'open') {
       if (!validRemotePublicKey(input.publicKey)) throw new Error('Invalid viewer key');
@@ -73,6 +83,7 @@ export async function remoteViewer(userId: string, input: {
     }
     await sql(`update remote_sessions set expires_at=now()+interval '15 seconds' where id=$1 and user_id=$2`,[session.id,userId]);
     if(input.action==='input'||input.action==='view-tab') {
+      if(helper.browser_closed)throw new Error('The VM browser is closed.');
       if(input.action==='input'&&((!shared && !mine) || !session.ready)) throw new Error('Manual control is not ready.');
       if(!validSealedRemote(input.command,Date.now(),8_000) || input.command.ciphertext.length>40_000) throw new Error('Invalid or expired input');
       if(input.command.seq<=Number(session.command_seq)) {
@@ -84,8 +95,8 @@ export async function remoteViewer(userId: string, input: {
         [session.id,userId,JSON.stringify({...input.command,...(input.action==='view-tab'?{viewOnly:true}:{})}),input.command.seq]);
       return {accepted:true};
     }
-    return {sessionId:session.id,helperKey:session.helper_key,frame:input.action==='keepalive'?null:session.frame,acknowledgedSeq:Number(session.acknowledged_seq),
-      shared, manual:(shared || mine) && session.ready, reserved:!shared && (mine || input.action==='control'),controlBlocked:!shared && leaseLive&&!mine,status:session.status};
+    return {sessionId:session.id,helperKey:session.helper_key,browserClosed:helper.browser_closed===true,frame:helper.browser_closed||input.action==='keepalive'?null:session.frame,acknowledgedSeq:Number(session.acknowledged_seq),
+      shared, manual:!helper.browser_closed && (shared || mine) && session.ready, reserved:!shared && (mine || input.action==='control'),controlBlocked:!shared && leaseLive&&!mine,status:session.status};
   });
 }
 export async function remoteHelper(userId:string,helperId:string,input:{

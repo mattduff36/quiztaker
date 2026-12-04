@@ -122,6 +122,14 @@ test('the pinned VM accepts viewer input during work without reserving or pausin
     assert.equal(delivery.sessions[0]?.shared,true);
     assert.equal(delivery.manualReserved,true);
     assert.equal(delivery.leaseUntil,0);
+    store.helper.browser_closed=true;
+    const closed=await view('poll');
+    assert.equal(closed.browserClosed,true);
+    assert.equal(closed.manual,false);
+    assert.equal(closed.frame,null);
+    await assert.rejects(view('input',{command}),/browser is closed/);
+    store.helper.browser_closed=false;
+    assert.equal((await view('poll')).manual,true);
   } finally {
     if(previous===undefined)delete process.env.VITRIOL_VM_HELPER_ID;
     else process.env.VITRIOL_VM_HELPER_ID=previous;
