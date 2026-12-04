@@ -20,3 +20,18 @@
 The production service journal on 4 December recorded a recursive WebSocket close in the inventory watcher, terminating the helper at 15:32 UTC. The unit restarted and the replacement process had no running job. The VM kernel and systemd-oomd had no OOM event for that interval. Both viewers previously issued independent captures. On the single-vCPU host the service was regularly throttled at its 35% quota.
 
 The subsequent live Extron roster showed Complete and Review for both Introduction to Audio Principles and Audio Signals. Audio Components and Standards and File Formats remained Not Started at this check.
+
+## Post-release Audio Principles retest
+
+- Extron visibly offered Start beside Audio Components, but Vitriol paused and asked the operator to open it manually. Introduction to Audio Principles and Audio Signals both showed Complete.
+- Elements of Video: the 850 MiB service threshold caused severe memory stalls during Quick scrape despite about 4 GiB available on the VM. Raised the live threshold to 1.5 GiB and ceiling to 2 GiB. Standalone viewer reconnect verified. Show service memory pressure in diagnostics so this is distinguishable from a network outage. At 16:22 UTC a subsequent explicit Close course browser job finished normally.
+- Transporting Video: around 16:53 UTC, Capture page for learning reported Needs attention immediately after successful detection. Work on course subsequently advanced through Submit and Next. Browser probes returned HTTP 200 and memory pressure remained zero. Investigate the capture outcome separately from viewer connectivity.
+
+## Next batch
+
+- Keep a running task alive when the operator closes the separate Course browser tab in Chrome. Closing that viewer should release only its connection. Verify during both independent work and scrape recording that the same helper job continues on the same VM tab, progress or recording is preserved, and Operations automatically expands its embedded viewer when the last separate viewer closes. The operator should be able to continue immediately without pressing Resume or reopening the VM browser. Requested behavior; reproduction pending.
+- Switching: Vitriol reached slide 12 of 12 and paused after Next produced no change. The final-slide instruction was visible as artwork and Exit was enabled. Clicking Exit in the Operations viewer returned to Extron and the Switching row showed Complete. Add final-slide detection for this player variant.
+
+### Production verification, 4 December 2026
+
+All four batch items deployed. Closing a separate Chrome viewer preserved running quick-scrape job a94a8e80-93fe-49d4-b8e5-56acef64df69 and independent Switching job f93b2fd3-e788-4005-8a0f-4fa08a3e61c6. Operations expanded its live viewer in both cases. The recording saved, and Switching continued through assessment submissions. Signal Processing launched from its named roster action and reached the actual player. Capture logged material saved; Advanced displayed live pressure readings from helper 1.0.68. Extron showed all four lessons Complete and the final quiz score was 100%. Exit on the final slide still needed operator assistance.
