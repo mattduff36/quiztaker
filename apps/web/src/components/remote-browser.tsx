@@ -25,6 +25,7 @@ type ViewerProps = {helperId:string;lifecycle?:BrowserLifecycle;onStage?:(stage:
 
 export function RemoteBrowserView(props: ViewerProps) {
   const panelId = useId();
+  const [viewedId, setViewedId] = useState<string>();
   const [expanded, setExpanded] = useState(true);
   useEffect(() => {
     if (!navigator.locks) return;
@@ -59,12 +60,21 @@ export function RemoteBrowserView(props: ViewerProps) {
 
   if (props.fullPage) return <Viewer {...props}/>;
   return <div className="min-w-0">
+    <div className="flex items-center rounded-lg border border-slate-300 bg-white">
     <button type="button" aria-expanded={expanded} aria-controls={panelId}
       onClick={() => setExpanded(value => !value)}
-      className="flex min-h-11 w-full items-center justify-between rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold">
+      className="flex min-h-11 flex-1 items-center gap-2 px-3 text-sm font-semibold">
       Course browser <ChevronDown aria-hidden="true" className={expanded ? 'size-4 rotate-180' : 'size-4'}/>
     </button>
-    <div id={panelId} hidden={!expanded}><Viewer {...props}/></div>
+    {props.canPopOut && <a href={viewedId ? `/course-browser?tab=${encodeURIComponent(viewedId)}` : '/course-browser'}
+      target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 px-3 text-sm font-semibold text-cyan-800 hover:underline">
+      <ExternalLink aria-hidden="true" className="size-4"/>Open in new tab
+    </a>}
+    </div>
+    <div id={panelId} hidden={!expanded}><Viewer {...props} onViewedTab={tab => {
+      setViewedId(tab?.id);
+      props.onViewedTab?.(tab);
+    }}/></div>
   </div>;
 }
 
