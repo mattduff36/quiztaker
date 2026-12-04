@@ -17,7 +17,7 @@ import { formatDisplayDate } from '@/lib/display-date';
 import { CourseCoverage } from '@/components/course-coverage';
 import {HelperWelcome,rememberHelperConnection} from '@/components/helper-welcome';
 import { useSharedOperations } from '@/components/use-shared-operations';
-import { RemoteBrowserView } from '@/components/remote-browser';
+import { RemoteBrowserView,type ViewedTab } from '@/components/remote-browser';
 import { supportsRemoteHelper, REMOTE_HELPER_MIN_VERSION } from '@quiztaker/core/remote';
 import { defaultOperationsObjective } from '@/lib/operations-shared';
 import { jobOutput } from '@/lib/job-output';
@@ -194,6 +194,8 @@ function OperationsSession(props:{helperId:string}) {
   const [viewerStatus,setViewerStatus]=useState<{stage:BrowserStage;imageAt:number|null}|null>(null);
   const onViewerStage=useCallback((stage:BrowserStage,imageAt:number|null)=>setViewerStatus({stage,imageAt}),[]);
   const lifecycle=context?.helper?.browser_lifecycle;
+  const [viewedTab,setViewedTab]=useState<ViewedTab|null>(null);
+  const followsViewer=supportsRemoteHelper(context?.helper?.version);
   const managed=supportsRemoteHelper(context?.helper?.version,64);
   const lifecycleBusy=managed&&Boolean(viewerStatus&&(['starting','closing'].includes(viewerStatus.stage)||lifecycle?.operation==='start-browser'&&['connecting','discovering'].includes(viewerStatus.stage)));
   const closed=managed&&Boolean(viewerStatus?.stage==='closed'||lifecycle?.confirmedClosed);
@@ -323,8 +325,9 @@ function OperationsSession(props:{helperId:string}) {
   useEffect(()=>{
     if(activity.paused)return;
     if(refreshAfterOpen.current){void refreshBrowser(true);return;}
+    if(followsViewer && view==='normal')return;
     if(browserRefreshGate.current.check({paused:activity.paused,busy:Boolean(active)||guidedBusy||operationBusy||refreshPending||busy,visible,focused:windowFocused,heartbeat:context?.helper?.last_seen_at,helperToken:context?.helper?.browser_change_token,snapshotToken:context?.session?.browser_change_token}))void refreshBrowser(true);
-  },[refreshBrowser,activity.paused,active,guidedBusy,operationBusy,refreshPending,busy,visible,windowFocused,context?.helper?.last_seen_at,context?.helper?.browser_change_token,context?.session?.browser_change_token]);
+  },[followsViewer,view,refreshBrowser,activity.paused,active,guidedBusy,operationBusy,refreshPending,busy,visible,windowFocused,context?.helper?.last_seen_at,context?.helper?.browser_change_token,context?.session?.browser_change_token]);
 
   useEffect(() => {
     if (!refreshJobId) return;
@@ -410,7 +413,7 @@ function OperationsSession(props:{helperId:string}) {
   const helperReady = !contextError && context?.helper?.is_online === true;
   const snapshotStale = readiness==='connected'&&!foregroundActive&&!guidedBusy&&(context?.helper?.browser_change_token ? context.helper.browser_change_token!==context.session?.browser_change_token : (!context?.session?.updated_at||Date.now()-Date.parse(context.session.updated_at)>SNAPSHOT_STALE_MS));
   const normalCourseVisible = readiness === 'connected' && !replacingHelper && !closed && viewerStatus?.stage !== 'closing' && (!managed||!viewerStatus||viewerStatus.stage==='ready'||foregroundActive||guidedBusy);
-  const hasCourseTab = Boolean(context?.session?.tabs?.some(tab=>/^https?:\/\//.test(tab.url)));
+  const hasCourseTab = followsViewer ? /^https?:\/\//.test(viewedTab?.url||'') : Boolean(context?.session?.tabs?.some(tab=>/^https?:\/\//.test(tab.url)));
   const canEndBrowser = helperReady && readiness === 'connected' && !replacingHelper && !closingJobId && !closed && viewerStatus?.stage!=='starting' && viewerStatus?.stage!=='closing';
   const browserReady = readiness === 'connected' && !snapshotStale;
   // Guided Start obtains fresh signed tabs/detection before a course action.
@@ -418,6 +421,7 @@ function OperationsSession(props:{helperId:string}) {
   const guidedBrowserReady = readiness === 'connected';
   const session = shared.snapshot.revision>0&&shared.snapshot.sessionId!==context?.session?.id?null:context?.session;
   const selected = session?.tabs?.find((tab) => tab.targetId === selectedTarget) ?? null;
+  const guidedTarget = followsViewer ? session?.tabs.find(tab=>tab.cdpTargetId===viewedTab?.id && tab.url===viewedTab?.url)?.targetId || '' : selectedTarget;
   const update = context?.helperUpdate;
   const protocolReady = Number(context?.helper?.protocol_version ?? 1) >= 2;
   const courseItems = session?.roster?.courses ?? [];
@@ -551,7 +555,8 @@ function OperationsSession(props:{helperId:string}) {
   }
 
   async function requestHelperUpdate() {
-    const update = context?.helperUpdate;
+    const guidedTarget = followsViewer ? session?.tabs.find(tab=>tab.cdpTargetId===viewedTab?.id && tab.url===viewedTab?.url)?.targetId || '' : selectedTarget;
+  const update = context?.helperUpdate;
     if (!update?.needed || actionLock.current || guidedLock.current || operationBusy || updateBusy || replacingHelper || active) return;
     setError('');
     if (update.mode === 'download') {
@@ -822,16 +827,15 @@ function OperationsSession(props:{helperId:string}) {
       {!(managed&&(lifecycleBusy||closed||closingJobId||actionLabel==='Starting browser…'&&operationBusy||actionLabel==='Closing the VM browser…'&&operationBusy))&&(operationBusy || closingJobId || refreshPending || backgroundRefresh || (active && !guidedBusy && !isTaskJob(job)) || (freshDraft && Boolean(finishedTask?.stopping))) ? <div role="status" aria-live="polite" aria-busy="true" data-testid="operations-loading-footer" className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex min-h-8 items-center justify-center gap-2 border-t border-slate-200 bg-white/95 px-4 py-1.5 text-xs text-slate-600 shadow-sm backdrop-blur-sm lg:left-[250px]"><LoaderCircle className="size-3 shrink-0 animate-spin" aria-hidden="true"/><span>{operationBusy ? actionLabel : closingJobId ? 'Closing the course browser…' : freshDraft && (foregroundActive || guidedBusy) ? 'The helper is finishing the previous operation. You can prepare your next task now.' : refreshPending || backgroundRefresh ? 'Checking course browser tabs…' : job?.status === 'queued' ? 'Queued — waiting for the helper…' : 'Waiting for the current helper job…'}</span></div> : null}
       <div role="tabpanel" id={`${viewId}-normal-panel`} aria-labelledby={`${viewId}-normal-tab`} hidden={view !== 'normal'}>
       <div className="grid min-w-0 items-start gap-5 2xl:grid-cols-2">
-      <div className="min-w-0" hidden={!normalCourseVisible}><GuidedRunner shared={shared} key={newTask} freshTask={newTask > 0} preparing={freshDraft} taskHeading={taskHeading} sessionActions={view === 'normal' && normalCourseVisible ? sessionActions : null} courseCoverage={hasCourseTab ? <CourseCoverage courses={context?.courseCoverage || []} /> : null} helperId={props.helperId} session={session} selectedTarget={selectedTarget} onSelect={setSelectedTarget}
+      <div className="min-w-0" hidden={!normalCourseVisible}><GuidedRunner shared={shared} key={newTask} freshTask={newTask > 0} preparing={freshDraft} taskHeading={taskHeading} sessionActions={view === 'normal' && normalCourseVisible ? sessionActions : null} courseCoverage={hasCourseTab ? <CourseCoverage courses={context?.courseCoverage || []} /> : null} helperId={props.helperId} session={session} viewedTab={followsViewer?viewedTab:undefined} selectedTarget={guidedTarget} onSelect={setSelectedTarget}
         ready={guidedBrowserReady && protocolReady && !operationBusy && !guidedBusy && activity.ready && !activity.paused && !replacingHelper && !updateBusy && shared.ready && !shared.snapshot.manual && !shared.otherWorkflow} active={foregroundActive} refreshing={backgroundRefresh || refreshPending} onBusy={onGuidedBusy} onRefresh={load}
         suspended={replacingHelper || updateBusy || operationBusy || shared.snapshot.manual || shared.otherWorkflow} paused={activity.paused||!activity.ready} connection={readiness} onConnect={()=>void run('start-browser',{capabilityId:'start-browser'},true)} onRefreshTabs={()=>void refreshBrowser(true)} refreshError={refreshError} snapshotStale={snapshotStale}
         lastJob={displayedJob} lastOutput={output} outputJobId={outputJobId} taskReset={taskReset} finalized={Boolean(finishedTask) || verifiedTaskComplete} onStopControl={registerGuidedStop} onAwaitingQuestion={setAwaitingQuestion} onTaskStart={()=>{draftGeneration.current+=1;draftMode.current=true;setTaskRecordedHere(false);dismissedTask.current=finishedTask?.jobId ?? displayedJob?.id ?? context?.latestTask?.id ?? null;setJob(null);setOutput('');setOutputJobId('');setFinishedTask(null);contextRequest.current+=1;}} onJob={(next)=>{contextRequest.current+=1;if(isTaskJob(next))draftMode.current=false;setJob(current=>({...next,capability_id:next.capability_id ?? (current?.id===next.id ? current.capability_id : undefined)}));}} />
       </div>
-      {(supportsRemoteHelper(context?.helper?.version)?<RemoteBrowserView onDiscover={()=>void refreshBrowser(true)} lifecycle={lifecycle} onStage={onViewerStage} helperId={props.helperId} canPopOut={supportsRemoteHelper(context?.helper?.version,55)} canCloseTab={supportsRemoteHelper(context?.helper?.version,64)} floating={browserFloating} onFloat={()=>setBrowserFloating(true)} onExpand={()=>setBrowserFloating(false)} onClose={()=>setBrowserFloating(false)} selectedCdpTargetId={shared.draft.selectedCdpTarget||selected?.cdpTargetId} onManual={()=>void load()} onTab={id=>{
-        if(shared.draft.selectedCdpTarget===id)return;
-        const tab=session?.tabs.find(tab=>tab.cdpTargetId===id);
-        shared.edit({selectedTarget:tab?.targetId??'',selectedCdpTarget:id,chosenIntent:null});
-      }}/>:<section className="rounded-xl border border-slate-300 bg-white p-5"><h2 className="text-xl font-semibold">Update your helper to view the browser</h2><p className="mt-2 text-sm leading-6 text-slate-700">The live browser connection needs Vitriol Helper {REMOTE_HELPER_MIN_VERSION} or later.</p><a href="/helper" className="mt-4 inline-flex min-h-11 items-center font-semibold text-cyan-800 underline">Open helper status</a></section>)}
+      {(supportsRemoteHelper(context?.helper?.version)?<RemoteBrowserView onDiscover={()=>void refreshBrowser(true)} lifecycle={lifecycle} onStage={onViewerStage} helperId={props.helperId} canPopOut={supportsRemoteHelper(context?.helper?.version,55)} canCloseTab={supportsRemoteHelper(context?.helper?.version,64)} floating={browserFloating} onFloat={()=>setBrowserFloating(true)} onExpand={()=>setBrowserFloating(false)} onClose={()=>setBrowserFloating(false)} onViewedTab={setViewedTab} onTab={id=>{
+        const match=session?.tabs.find(tab=>tab.cdpTargetId===id);
+        shared.edit({selectedTarget:match?.targetId||'',selectedCdpTarget:id,chosenIntent:null});
+      }} onManual={()=>void load()}/>:<section className="rounded-xl border border-slate-300 bg-white p-5"><h2 className="text-xl font-semibold">Update your helper to view the browser</h2><p className="mt-2 text-sm leading-6 text-slate-700">The live browser connection needs Vitriol Helper {REMOTE_HELPER_MIN_VERSION} or later.</p><a href="/helper" className="mt-4 inline-flex min-h-11 items-center font-semibold text-cyan-800 underline">Open helper status</a></section>)}
       </div>
       </div>
       {error ? <div role="alert" className="flex items-center gap-2 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertTriangle className="size-4" />{error}</div> : null}

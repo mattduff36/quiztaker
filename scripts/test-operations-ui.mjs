@@ -270,6 +270,32 @@ try{
     await address.fill('example.invalid/new-course');
     await page.getByRole('button',{name:'Go to address'}).click();
     await expect.poll(()=>actions.find(action=>action.type==='navigate')?.url).toBe('https://example.invalid/new-course');
+    const liveFixture=state();
+    liveFixture.helperVersion='1.0.66';
+    let recordingTarget;
+    await page.route('**/api/**',async route=>{
+      const req=route.request(),path=new URL(req.url()).pathname;
+      if(path.startsWith('/api/operations/remote'))return route.fallback();
+      const body=req.postDataJSON()||{};
+      const {__status,...json}=reply(path,req.method(),body,Date.now(),liveFixture);
+      if(path==='/api/operations/context' && json.session){
+        json.session.tabs.push({targetId:'live-signed-target',cdpTargetId:'course',index:2,title:'Active course',url:'https://example.invalid/new-page',fingerprint:'fresh-fingerprint'});
+      }
+      if(body.capabilityId==='quick-scrape')recordingTarget=body.capabilityInput.target;
+      return route.fulfill({status:__status||200,json});
+    });
+    await page.goto(url);
+    await expect(page.getByLabel('Course activity')).toBeVisible();
+    await expect(page.getByText('Choose your course tab',{exact:true})).toHaveCount(0);
+    geometry.url='about:blank';
+    await expect(page.getByLabel('Course activity')).toBeHidden();
+    tabId='course';
+    geometry.url='https://example.invalid/new-page';
+    await expect(page.getByLabel('Course activity')).toBeVisible();
+    expect(liveFixture.refreshes).toBe(0);
+    await page.getByRole('button',{name:'Scrape info with the user'}).click();
+    await page.getByRole('button',{name:'Start recording',exact:true}).click();
+    await expect.poll(()=>recordingTarget?.targetId).toBe('live-signed-target');
     await page.close();
   }
   console.log('PASS phone-width VM viewer sends encrypted touch scroll, tap and text input.');

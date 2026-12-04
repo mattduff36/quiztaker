@@ -36,6 +36,7 @@ export function GuidedRunner(props: {
   shared?:ReturnType<typeof useSharedOperations>;
   helperId: string;
   session?: Session | null;
+  viewedTab?:import('./remote-browser').ViewedTab|null;
   selectedTarget: string;
   onSelect: (id: string) => void;
   ready: boolean;
@@ -93,7 +94,13 @@ export function GuidedRunner(props: {
   const [localObjectiveEdited,setObjectiveEdited]=useState(false);
   const objectiveEdited=props.shared
     ?props.shared.draft.objectiveEdited??(props.shared.draft.objective!==undefined):localObjectiveEdited;
-  const selected = props.session?.tabs.find((tab) => tab.targetId === props.selectedTarget);
+  const inventoryTab=props.session?.tabs.find(tab=>tab.targetId===props.selectedTarget);
+  const liveTab=props.viewedTab;
+  const latestView=useRef(liveTab);
+  latestView.current=liveTab;
+  const selected=liveTab===undefined ? inventoryTab : liveTab && /^https?:\/\//i.test(liveTab.url)
+    ? {targetId:inventoryTab?.targetId||'',fingerprint:inventoryTab?.fingerprint||'',cdpTargetId:liveTab.id,title:liveTab.title,url:liveTab.url}
+    : null;
   const objective=objectiveEdited?(props.shared?props.shared.draft.objective??'':localObjective)
     :props.finalized?'':defaultOperationsObjective(mode,selected?.title||'the selected course page');
   const [memory, setMemory] = useState<CourseMemory | null>(null);
@@ -146,8 +153,8 @@ export function GuidedRunner(props: {
   const pauseTargetId = pauseTab?.targetId || (!props.selectedTarget ? restoredPauseTab?.targetId : undefined);
   const { selectedTarget, onSelect } = props;
   useEffect(() => {
-    if (!busy && pauseTargetId && !selectedTarget) onSelect(pauseTargetId);
-  }, [busy, pauseTargetId, selectedTarget, onSelect]);
+    if (liveTab===undefined && !busy && pauseTargetId && !selectedTarget) onSelect(pauseTargetId);
+  }, [liveTab,busy, pauseTargetId, selectedTarget, onSelect]);
 
   useEffect(() => {
     props.onStopControl?.(() => {
@@ -229,12 +236,13 @@ export function GuidedRunner(props: {
 
   function checkStopped() { if (stopped.current || !mounted.current || finalized.current || (props.shared&&locked.current&&!props.shared.workflowId())) throw new Error('Task control stopped or expired. Inspect again when you are ready.'); }
 
-  async function freshContext(targetId: string): Promise<{ context: Context; tab: Tab; target: Record<string, unknown> }> {
+  async function freshContext(targetId: string, viewed?:{id:string;url:string}): Promise<{ context: Context; tab: Tab; target: Record<string, unknown> }> {
     checkStopped();
     const context = await api<Context>('/api/operations/context');
     checkStopped();
     if (context.helper?.id !== props.helperId || !context.helper.is_online || !context.session?.cdp_connected || context.session.id !== session?.id) throw new Error('The helper or browser session changed or disconnected. Reconnect it, then inspect again.');
-    const tab = context.session.tabs.find((item) => item.targetId === targetId);
+    const tab = context.session.tabs.find(item=>viewed ? item.cdpTargetId===viewed.id && item.url===viewed.url : item.targetId===targetId);
+    if(viewed && (latestView.current?.id!==viewed.id || latestView.current.url!==viewed.url || !tab))throw new Error('The VM tab changed. Start again from the page you want to use.');
     if (!tab) throw new Error('The selected tab has closed or changed. Refresh the tab list and choose the course again.');
     return { context, tab, target: { browserSessionId: context.session.id, revision: context.session.revision, targetId, fingerprint: tab.fingerprint } };
   }
@@ -314,7 +322,7 @@ export function GuidedRunner(props: {
     if (locked.current || !tab || !props.ready || props.active || props.paused || props.suspended || (mode !== 'quick' && (!objective.trim() || !intent))) return;
     const requested = intent === 'coordinate' ? independentIntent(objective) : intent;
     const assessmentApproved = mode !== 'quick' && (requested === 'quiz' || requested === 'read-and-assess');
-    const approvalScope = JSON.stringify([scopeRef.current, tab.targetId, tab.fingerprint, mode, intent, objective, quickReply ?? answer]);
+    const approvalScope = JSON.stringify([scopeRef.current, tab.cdpTargetId, tab.url, tab.targetId, tab.fingerprint, mode, intent, objective, quickReply ?? answer]);
     if (assessmentApproved && approvedScope !== approvalScope) {
       setAssessmentApproval({ title: tab.title || 'this course', scope: approvalScope, reply: quickReply });
       return;
@@ -346,7 +354,8 @@ export function GuidedRunner(props: {
         targetId = resumedTab.targetId;
         props.onSelect(targetId);
       }
-      const before = await freshContext(targetId);
+      const before = await freshContext(targetId,liveTab??undefined);
+      targetId=before.tab.targetId;
       if (guidance && (question?.sessionId !== before.context.session?.id || question?.url !== before.tab.url || !questionTargetTab(question, before.context.session?.tabs || []))) throw new Error('The paused page changed or is ambiguous. Inspect the intended page without the old answer.');
       if (mode === 'quick') {
         setStage('Starting Quick scrape');
@@ -360,7 +369,7 @@ export function GuidedRunner(props: {
       const detectionRun = await waitForJob(await queue('detect', before.target));
       if (detectionRun.job.status !== 'completed' || detectionRun.job.result?.ok !== true) throw new Error('The page could not be inspected. Check Output and diagnostics in Advanced tools, then try again.');
       const detection = detectionRun.job.result.result?.detection;
-      const fresh = await freshContext(targetId);
+      const fresh = await freshContext(targetId,liveTab??undefined);
       if (!detection || !sameDetectedTarget(detection, fresh.tab) || before.tab.fingerprint !== fresh.tab.fingerprint) throw new Error('The selected page changed during inspection. Inspect it again before continuing.');
       if (!intent) return;
       const decision = decideGuidedFlow(detection, assessmentApproved ? intent : 'read');
@@ -374,10 +383,10 @@ export function GuidedRunner(props: {
           const capture = await waitForJob(await queue('learn-capture', fresh.target));
           if (capture.job.status !== 'completed') throw new Error('The page capture failed. Check Output and diagnostics in Advanced tools.');
         }
-        const afterCapture = await freshContext(targetId);
+        const afterCapture = await freshContext(targetId,liveTab??undefined);
         if (!afterCapture.context.learnerEnabled) { setStage('Connect your AI provider'); setMessage('The page is captured. Add and test your AI connection, then return here to continue learning.'); setSettingsNeeded(true); return; }
       } else { setStage('Running the recognised format'); }
-      const launch = await freshContext(targetId);
+      const launch = await freshContext(targetId,liveTab??undefined);
       if (launch.tab.fingerprint !== fresh.tab.fingerprint) throw new Error('The page changed before the run started. Inspect it again.');
       const result = await waitForJob(await queue(capability, launch.target, guidance, intent, assessmentApproved));
       const asked = result.job.status === 'awaiting-input' ? learnerQuestion(result.output) : null;
@@ -557,21 +566,21 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
     {focused ? activityPanel : null}
     <CourseSetup focused={focused}>
     {props.taskHeading}
-    <div className="grid grid-cols-1 gap-5 border-t border-slate-200 pt-4 lg:grid-cols-2">
-    <div className="min-w-0 space-y-2"><p className="text-sm font-semibold text-slate-800">Choose your course tab</p>
+    <div className="grid grid-cols-1 gap-5 border-t border-slate-200 pt-4 ">
+    {liveTab===undefined?<div className="min-w-0 space-y-2"><p className="text-sm font-semibold text-slate-800">Choose your course tab</p>
       <div id="guided-course-tab" role="group" aria-label="Course tab" className="flex min-w-0 flex-wrap gap-2">
         {courseTabs.map((tab) => <button key={tab.cdpTargetId || tab.targetId} type="button" data-target-id={tab.targetId} data-cdp-target-id={tab.cdpTargetId} aria-pressed={props.selectedTarget === tab.targetId} disabled={!connected || draftDisabled} onClick={() => { if (props.selectedTarget === tab.targetId) return; props.onSelect(tab.targetId); setChosenIntent(null); clearPageQuestion(); setStage('Ready when you are'); setMessage('Your course is selected. Check the goal, then start.'); }} className={`min-h-11 min-w-0 max-w-full flex-1 basis-56 break-words rounded-md border px-4 py-3 text-left text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 disabled:cursor-not-allowed disabled:opacity-40 ${props.selectedTarget === tab.targetId ? 'border-cyan-800 bg-cyan-800 text-white' : 'border-slate-300 bg-white text-slate-800 hover:border-cyan-700'}`}>{tab.title || 'Untitled page'} <span className="opacity-75">· tab {tab.index+1}</span></button>)}
       </div>
       {selected?<p className="break-all text-xs leading-5 text-slate-500">{new URL(selected.url).origin}</p>:<p className="text-xs leading-5 text-slate-600">{connected&&courseTabs.length===0?'No course page is open yet. Enter its URL in the Course browser address bar.':'Only website tabs are shown. If your course is missing, open it in the Vitriol browser and refresh.'}</p>}
       {props.refreshError?<p role="alert" className="text-sm text-rose-800">{props.refreshError}</p>:null}
-    </div>
-    <div hidden={!selected || courseTabs.length===0} className="min-w-0 space-y-3"><fieldset aria-label="Course activity" disabled={draftDisabled} className="flex min-w-0 flex-wrap gap-2"><legend className="mb-2 text-sm font-semibold text-slate-800">What should Vitriol do?</legend>
+    </div>:!selected?<p className="text-sm text-slate-600">{liveTab?'Open a course in the browser below to see its task options.':'Waiting for the active VM tab…'}</p>:null}
+    <div hidden={!selected} className="min-w-0 space-y-3"><fieldset aria-label="Course activity" disabled={draftDisabled} className="flex min-w-0 flex-wrap gap-2"><legend className="mb-2 text-sm font-semibold text-slate-800">What should Vitriol do?</legend>
       {([['independent','Work independently'],['coordinate','Co-ordinate with Codex'],['quick','Scrape info with the user']] as const).map(([value,label])=><button key={value} type="button" data-mode={value} aria-pressed={mode===value} onClick={()=>{if(mode===value)return;setMode(value);props.shared?.edit({mode:value,chosenIntent:null});setChosenIntent(null);clearPageQuestion();}} className={`min-h-11 min-w-0 flex-1 basis-40 break-words rounded-md border px-4 py-3 text-left text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 disabled:cursor-not-allowed disabled:opacity-40 ${mode===value?'border-cyan-800 bg-cyan-800 text-white':'border-slate-300 bg-white text-slate-800 hover:border-cyan-700'}`}>{label}</button>)}
     </fieldset>
       {mode === 'coordinate' ? <p className="text-sm text-slate-600"><a href="/helper" className="font-semibold text-cyan-800 underline">Connect an active Codex chat</a>. Assessments require your approval when the task starts.</p> : null}
       {mode === 'quick' && !recordingId ? <p className="text-sm text-slate-600">Record the course while you click through it. Vitriol saves a replay and transcript on the helper.</p> : null}
     </div>
-    <div hidden={!selected || courseTabs.length===0} className="min-w-0 space-y-3 lg:col-span-2"><label hidden={mode === 'quick'} className={mode === 'quick' ? 'hidden' : 'grid gap-2 text-sm font-semibold text-slate-800'}>What would you like to achieve?<GoalInput value={objective} onChange={(event) => { setObjectiveEdited(true); setChosenIntent(null); if (question) clearPageQuestion(); setObjective(event.target.value.slice(0, OBJECTIVE_LIMIT)); props.shared?.edit({objective:event.target.value.slice(0,OBJECTIVE_LIMIT),objectiveEdited:true,chosenIntent:null}); }} disabled={draftDisabled} maxLength={OBJECTIVE_LIMIT} placeholder="For example, read the lessons, then take the quiz." className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base font-normal leading-6 focus-visible:outline-2 focus-visible:outline-cyan-700" /><span className="text-xs font-normal text-slate-600">Collected material stays available across pages.</span></label>{objective.length>=700 ? <p role="status" className="text-xs leading-5 text-amber-900">Keep one clear goal. Long or conflicting directions can be harder to follow; use a hint later to change direction.</p> : null}
+    <div hidden={!selected} className="min-w-0 space-y-3"><label hidden={mode === 'quick'} className={mode === 'quick' ? 'hidden' : 'grid gap-2 text-sm font-semibold text-slate-800'}>What would you like to achieve?<GoalInput value={objective} onChange={(event) => { setObjectiveEdited(true); setChosenIntent(null); if (question) clearPageQuestion(); setObjective(event.target.value.slice(0, OBJECTIVE_LIMIT)); props.shared?.edit({objective:event.target.value.slice(0,OBJECTIVE_LIMIT),objectiveEdited:true,chosenIntent:null}); }} disabled={draftDisabled} maxLength={OBJECTIVE_LIMIT} placeholder="For example, read the lessons, then take the quiz." className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base font-normal leading-6 focus-visible:outline-2 focus-visible:outline-cyan-700" /><span className="text-xs font-normal text-slate-600">Collected material stays available across pages.</span></label>{objective.length>=700 ? <p role="status" className="text-xs leading-5 text-amber-900">Keep one clear goal. Long or conflicting directions can be harder to follow; use a hint later to change direction.</p> : null}
       {mode === 'independent' && !question && !busy && objective.trim() ? (resolvedIntent && resolvedIntent !== 'coordinate'
         ? <p role="status" className="text-sm font-medium text-slate-700">{independentPlans[resolvedIntent]}</p>
         : <fieldset className="space-y-2 text-sm text-slate-700"><legend className="font-semibold">What should I do with the assessment?</legend>
@@ -602,6 +611,6 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
     {taskInProgress ? <ModalAction label="Task options">{props.sessionActions}</ModalAction> : props.sessionActions ? <ModalAction label="Task options">{props.sessionActions}</ModalAction> : null}
     {currentMemory?.history.some((turn) => conversationText(turn)) ? <ModalAction label="Conversation" title="Conversation remembered for this course"><ol className="mt-4 space-y-3">{currentMemory.history.map((turn, index) => { const text = conversationText(turn); return text ? <li key={index} className="text-sm leading-6 text-slate-700"><span className="font-semibold">{turn.role === 'user' ? 'You' : 'AI assistant'}: </span>{text}</li> : null; })}</ol></ModalAction> : null}
     {props.courseCoverage}
-    </div></div><footer className="border-t border-slate-200 bg-slate-50 px-5 py-4 text-xs leading-5 text-slate-600 sm:px-7">Course tabs update when you return after a browser change. After 30 minutes without input on this page, Vitriol pauses the session and keeps your place. You will get a warning before it pauses.</footer>
+    </div></div>{liveTab===undefined&&<footer className="border-t border-slate-200 bg-slate-50 px-5 py-4 text-xs leading-5 text-slate-600 sm:px-7">Course tabs update when you return after a browser change. After 30 minutes without input on this page, Vitriol pauses the session and keeps your place. You will get a warning before it pauses.</footer>}
   </section>;
 }

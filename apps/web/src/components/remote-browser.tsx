@@ -19,7 +19,9 @@ function browserPoint(frame:RemoteFrame,image:HTMLImageElement,x:number,y:number
   };
 }
 
-export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifecycle;onStage?:(stage:BrowserStage,imageAt:number|null)=>void;onDiscover?:()=>void;selectedCdpTargetId?:string;onManual?:()=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canCloseTab?:boolean;canPopOut?:boolean;responsive?:boolean;fitLargeViewport?:boolean}) {
+export type ViewedTab = {id:string;url:string;title:string};
+
+export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifecycle;onStage?:(stage:BrowserStage,imageAt:number|null)=>void;onDiscover?:()=>void;selectedCdpTargetId?:string;onManual?:()=>void;onViewedTab?:(tab:ViewedTab|null)=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canCloseTab?:boolean;canPopOut?:boolean;responsive?:boolean;fitLargeViewport?:boolean}) {
   const pipFormId=useId();
   const [receivedFrame,setFrame]=useState<RemoteFrame|null>(null);
   const [intent,setIntent]=useState<BrowserIntent|null>(null);
@@ -65,6 +67,19 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
   useEffect(()=>{preferred.current=props.selectedCdpTargetId;},[props.selectedCdpTargetId]);
   const mounted=useRef(true);
   const onTab=useRef(props.onTab);onTab.current=props.onTab;
+  const tabChannel=useRef<BroadcastChannel|null>(null);
+  useEffect(()=>{
+    if(typeof BroadcastChannel==='undefined')return;
+    const channel=new BroadcastChannel('vitriol-vm-tab-'+props.helperId);
+    tabChannel.current=channel;
+    channel.onmessage=event=>{
+      if(typeof event.data==='string' && /^[\w-]{1,200}$/.test(event.data)){
+        preferred.current=event.data;
+        selectedTab.current=null;
+      }
+    };
+    return ()=>{channel.close();tabChannel.current=null;};
+  },[props.helperId]);
   const onManual=useRef(props.onManual);onManual.current=props.onManual;
   function relayNow() {
     const sample=serverClock.current;
@@ -136,7 +151,10 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
           if(image.tabId===preferred.current)preferred.current=undefined;
           if(!preferred.current&&(!selectedTab.current||selectedTab.current===image.tabId)){
             lastViewedTab.current=image.tabId;
-            if(selectedTab.current===image.tabId)onTab.current?.(image.tabId);
+            if(selectedTab.current===image.tabId){
+              onTab.current?.(image.tabId);
+              tabChannel.current?.postMessage(image.tabId);
+            }
             selectedTab.current=null;
           }
           }
@@ -213,6 +231,12 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
   const currentImageAt=firstImage.current.operation===(lifecycle?.id??null)?firstImage.current.time:null;
   const stage=browserStage(lifecycle,intent,image?.capturedAt??null,Boolean(error||(visible&&currentImageAt&&!image)),relayClosed,clock);
   const frame=stage==='ready'||stage==='discovering'?image:null;
+  const viewedId=frame?.tabId, viewedUrl=frame?.geometry.url;
+  const viewedTitle=frame?.tabs.find(tab=>tab.id===viewedId)?.title || '';
+  const reportTab=useEffectEvent((tab:ViewedTab|null)=>props.onViewedTab?.(tab));
+  useEffect(()=>{
+    reportTab(viewedId && viewedUrl ? {id:viewedId,url:viewedUrl,title:viewedTitle} : null);
+  },[viewedId,viewedUrl,viewedTitle]);
   const fresh=Boolean(frame);
   const emptyMessage=browserStageLabel[stage];
   const announce=useEffectEvent((value:BrowserStage,at:number|null)=>props.onStage?.(value,at));
