@@ -108,7 +108,7 @@ let passed=false;
 try{
   {
     const page = await browser.newPage(), fixture = state(), docs = [];
-    let upload, selectedId;
+    let upload, selectedId, staleInventory = false, refreshedInventory = false;
     const resource = {id:'a'.repeat(64),title:'Course guide'};
     await page.route('**/api/**', async route => {
       const req = route.request(), path = new URL(req.url()).pathname, body = req.postDataJSON() || {};
@@ -120,6 +120,17 @@ try{
         return route.fulfill({json:{documents:docs}});
       }
       const {__status,...json}=reply(path,req.method(),body,Date.now(),fixture);
+      if (path === '/api/operations/actions' && ['course-pdf','list-tabs'].includes(body.capabilityId)) {
+        expect(body.workflowId).toBeTruthy();
+        expect(body.workflowId).toBe(fixture.shared.workflowId);
+        expect(body.sharedClientId).toBe(fixture.shared.workflowClientId);
+      }
+      if (staleInventory && path === '/api/operations/context' && json.session) {
+        json.session.tabs = json.session.tabs.filter(tab => tab.url === 'about:blank');
+      }
+      if (staleInventory && body.capabilityId === 'list-tabs') {
+        staleInventory = false; refreshedInventory = true;
+      }
       if (body.capabilityId==='course-pdf') {
         selectedId=body.capabilityInput.resourceId;
         const result=selectedId?{title:resource.title,importedPages:2,pageCount:2}:{resources:[resource]};
@@ -135,10 +146,12 @@ try{
     await page.locator('input[type=file]').setInputFiles({name:'study.pdf',mimeType:'application/pdf',buffer:await sheet.pdf()});
     await expect(page.getByText('Saved study.pdf. Read text on 2 of 2 pages.')).toBeVisible();
     expect(upload.pages).toEqual(['First fixture page','Second fixture page']);
+    staleInventory = true;
     await page.getByRole('button',{name:'Find PDFs on course page'}).click();
     await page.getByRole('button',{name:'Import Course guide'}).click();
     await expect(page.getByText('Saved Course guide. Read text on 2 of 2 pages.')).toBeVisible();
     expect(selectedId).toBe(resource.id);
+    expect(refreshedInventory).toBe(true);
     await sheet.close(); await page.close();
     console.log('PASS PDF study material extracts uploads with original page numbers and imports the selected course resource.');
   }
@@ -424,6 +437,9 @@ try{
     try{
       await Promise.all([operations.goto(url),viewer.goto(url+'/course-browser-test')]);
       await expect(viewer.getByText('Browser closed',{exact:true})).toBeVisible();
+      const panel = operations.getByRole('button',{name:'Course browser',exact:true});
+      await expect(panel).toHaveAttribute('aria-expanded','false');
+      await panel.click();
       await expect(operations.getByRole('status').filter({hasText:/^Browser closed$/})).toBeVisible();
       await operations.getByRole('button',{name:launchButton,exact:true}).click();
       await expect.poll(()=>starts).toBe(1);

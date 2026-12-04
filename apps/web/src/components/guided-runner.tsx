@@ -238,7 +238,7 @@ export function GuidedRunner(props: {
 
   function checkStopped() { if (stopped.current || !mounted.current || finalized.current || (props.shared&&locked.current&&!props.shared.workflowId())) throw new Error('Task control stopped or expired. Inspect again when you are ready.'); }
 
-  async function freshContext(targetId: string, viewed?:{id:string;url:string}, guard = checkStopped): Promise<{ context: Context; tab: Tab; target: Record<string, unknown> }> {
+  async function freshContext(targetId: string, viewed?:{id:string;url:string}, guard = checkStopped, refreshMissing = false): Promise<{ context: Context; tab: Tab; target: Record<string, unknown> }> {
     guard();
     const context = await api<Context>('/api/operations/context');
     guard();
@@ -247,7 +247,14 @@ export function GuidedRunner(props: {
     // A viewer can temporarily have no frame during handoff. The helper's live
     // inventory must still contain the exact approved tab and URL.
     const currentView = latestView.current;
-    if(viewed && (!tab || (currentView && (currentView.id!==viewed.id || currentView.url!==viewed.url))))throw new Error('The VM tab changed. Start again from the page you want to use.');
+    if (viewed && currentView && (currentView.id !== viewed.id || currentView.url !== viewed.url)) throw new Error('The VM tab changed. Start again from the page you want to use.');
+    if (!tab && refreshMissing) {
+      const refreshId = await queue('list-tabs', undefined, undefined, undefined, false, undefined, guard);
+      const refreshed = await waitForJob(refreshId, false, guard);
+      if (refreshed.job.status !== 'completed') throw new Error('Could not refresh the course tabs. Check the helper connection and try again.');
+      return freshContext(targetId, viewed, guard);
+    }
+    if (viewed && !tab) throw new Error('The VM tab changed. Start again from the page you want to use.');
     if (!tab) throw new Error('The selected tab has closed or changed. Refresh the tab list and choose the course again.');
     return { context, tab, target: { browserSessionId: context.session.id, revision: context.session.revision, targetId: tab.targetId, fingerprint: tab.fingerprint } };
   }
@@ -292,10 +299,10 @@ export function GuidedRunner(props: {
       freshConversation.current=false;
     }
     // Navigation stops this page's orchestration, not an acknowledged helper job.
-    if (capabilityId !== 'course-pdf' && cancellationRequested.current) { await api(`/api/jobs/${jobId}`, undefined, 'DELETE'); guard(); }
+    if (guard === checkStopped && cancellationRequested.current) { await api(`/api/jobs/${jobId}`, undefined, 'DELETE'); guard(); }
     if (!mounted.current) guard();
     // An explicit stop can arrive while the queue request is in flight.
-    if (capabilityId !== 'course-pdf' && stopped.current) { await api(`/api/jobs/${jobId}`, undefined, 'DELETE'); guard(); }
+    if (guard === checkStopped && stopped.current) { await api(`/api/jobs/${jobId}`, undefined, 'DELETE'); guard(); }
     props.onJob?.({id:jobId,status:'queued',capability_id:capabilityId});
     return jobId;
   }
@@ -326,19 +333,25 @@ export function GuidedRunner(props: {
       throw new Error('Open the course page and wait for the current task to finish.');
     }
     const generation = runGeneration.current;
+    let workflowId: string | undefined;
     const guard = () => {
+      if (props.shared && props.shared.workflowId() !== workflowId) throw new Error('Task control changed. Check the current page again.');
       if (!mounted.current || generation !== runGeneration.current) throw new Error('The course task changed. Check the current page again.');
     };
     setPdfWorking(true);
     try {
-      const fresh = await freshContext(selected.targetId, liveTab ?? undefined, guard);
+      workflowId = await props.shared?.begin();
+      const fresh = await freshContext(selected.targetId, liveTab ?? undefined, guard, true);
       const jobId = await queue('course-pdf', fresh.target, undefined, undefined, false, resourceId, guard);
       const result = await waitForJob(jobId, false, guard);
       if (result.job.status !== 'completed' || !result.job.result?.ok || !result.job.result.result) {
         throw new Error(interruptedRunMessage(result.output, result.job.diagnosis, result.job.result));
       }
       return result.job.result.result;
-    } finally { if (mounted.current) setPdfWorking(false); }
+    } finally {
+      if (workflowId && props.shared?.workflowId() === workflowId) await props.shared.end();
+      if (mounted.current) setPdfWorking(false);
+    }
   }
 
   async function start(quickReply?: string, approvedScope?: string) {
