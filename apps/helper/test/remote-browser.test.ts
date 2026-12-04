@@ -109,6 +109,26 @@ test('manual launch follows the new player tab and scrolling reaches a nested co
   }finally{await browser.close();}
 });
 
+test('starting and reconnecting a viewer keep the course ahead of incidental blank tabs',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try {
+    const context=await browser.newContext();
+    await context.newPage(); // Chrome's startup tab.
+    const course=await context.newPage();
+    await course.route('https://course.invalid/**',route=>route.fulfill({contentType:'text/html',body:'<title>Lesson</title>'}));
+    await course.goto('https://course.invalid/lesson');
+    const viewer=new RemoteBrowser('http://127.0.0.1:1',browser);
+    const initial=await viewer.frame(true);
+    assert.equal(initial.geometry.url,course.url());
+    const opened=course.waitForEvent('popup');
+    await course.evaluate(()=>{window.open('about:blank');});
+    await opened;
+    assert.equal((await viewer.frame(true)).tabId,initial.tabId);
+    viewer.clear();
+    assert.equal((await viewer.frame(true)).tabId,initial.tabId);
+  }finally{await browser.close();}
+});
+
 test('manual viewer matches a portrait viewport and restores the native VM viewport on release',async()=>{
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try{

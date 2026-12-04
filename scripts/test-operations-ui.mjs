@@ -170,22 +170,25 @@ try{
     const jpeg=(await sharp({create:{width:720,height:480,channels:3,background:'#d4d4d8'}}).jpeg().toBuffer()).toString('base64');
     const geometry={width:720,height:480,dpr:1,scrollX:0,scrollY:0,url:'https://example.invalid/course'};
     const actions=[];
-    let context,key,acknowledgedSeq=0,frameSeq=0;
+    let context,key,acknowledgedSeq=0,frameSeq=0,tabId='course',connections=0;
     await page.route('**/api/operations/remote*',async route=>{
       if(route.request().method()==='GET')return route.fulfill({status:503});
       const {helperId,sessionId,clientId,action,publicKey,command}=route.request().postDataJSON();
       if(action==='open'){
+        if(++connections>1){tabId='blank';acknowledgedSeq=0;}
         context={helperId,sessionId,clientId};
         key=await deriveRemoteKey(helper.privateKey,publicKey);
       }
       if(action==='control'||action==='release')throw new Error('Shared viewers never request an exclusive lease');
-      if(action==='input'){
-        actions.push(await openRemote(key,context,'input',command,acknowledgedSeq));
+      if(action==='input'||action==='view-tab'){
+        const input=await openRemote(key,context,'input',command,acknowledgedSeq);
+        if(input.type==='select-tab')tabId=input.targetId;
+        actions.push(input);
         acknowledgedSeq=command.seq;
       }
       const now=Date.now();
       const frame=await sealRemote(key,context,'frame',++frameSeq,{
-        frameId:`frame-${frameSeq}`,tabId:'course',capturedAt:now,jpeg,geometry,tabs:[{id:'course',title:'Course'}],
+        frameId:`frame-${frameSeq}`,tabId,capturedAt:now,jpeg,geometry,tabs:[{id:'course',title:'Course'},{id:'blank',title:''}],
       },now);
       await route.fulfill({json:{helperKey:helper.publicKey,serverNow:now,shared:true,manual:true,reserved:false,acknowledgedSeq,frame}});
     });
@@ -210,6 +213,9 @@ try{
     await expect(page.getByRole('textbox',{name:'Type into the VM browser'})).toBeFocused();
     await page.keyboard.insertText('Mobile input');
     await expect.poll(()=>actions[2]?.text).toBe('Mobile input');
+    await page.getByRole('button',{name:'Reconnect viewer'}).tap();
+    await expect.poll(()=>actions.some(action=>action.type==='select-tab'&&action.targetId==='course')).toBe(true);
+    await expect(page.getByRole('combobox',{name:'VM tab'})).toHaveValue('course');
     await page.close();
   }
   console.log('PASS phone-width VM viewer sends encrypted touch scroll, tap and text input.');

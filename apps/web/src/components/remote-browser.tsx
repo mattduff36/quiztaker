@@ -47,6 +47,9 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   const serverClock=useRef<{epoch:number;receivedAt:number}|null>(null);
   const inputLock=useRef(false);
   const selectedTab=useRef<string|null>(null);
+  const lastViewedTab=useRef<string|null>(null);
+  const preferred=useRef(props.selectedCdpTargetId);
+  useEffect(()=>{preferred.current=props.selectedCdpTargetId;},[props.selectedCdpTargetId]);
   const mounted=useRef(true);
   const onTab=useRef(props.onTab);onTab.current=props.onTab;
   const onManual=useRef(props.onManual);onManual.current=props.onManual;
@@ -96,8 +99,13 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
           if(disposed)return;
           if(!image.jpeg||image.jpeg.length>650_000||!Array.isArray(image.tabs)||image.tabs.length>100)throw new Error('Invalid browser image');
           current.frameSeq=value.frame.seq;setFrame(image);
-          if(selectedTab.current===image.tabId){onTab.current?.(image.tabId);selectedTab.current=null;}
-          else if(!selectedTab.current&&!preferred.current)onTab.current?.(image.tabId);
+          if(preferred.current&&!image.tabs.some(tab=>tab.id===preferred.current))preferred.current=undefined;
+          if(image.tabId===preferred.current)preferred.current=undefined;
+          if(!preferred.current&&(!selectedTab.current||selectedTab.current===image.tabId)){
+            lastViewedTab.current=image.tabId;
+            onTab.current?.(image.tabId);
+            selectedTab.current=null;
+          }
         }
         if(disposed||!currentState)return;
         if(Number(value.acknowledgedSeq??0)>=current.inputSeq&&value.status?.startsWith('Action not confirmed')){
@@ -121,6 +129,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
     }
     async function open() {
       if(!visible)return;
+      preferred.current??=lastViewedTab.current??undefined;
       try{
         const keys=await createRemoteKeys();
         if(disposed)return;
@@ -160,13 +169,9 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   const canChoose=fresh&&!pending&&!waiting&&!uncertain&&updatedFrame;
   const fittingViewport=Boolean(viewerSize&&frame&&(pending||waiting||!updatedFrame)
     && (viewerSize.width!==frame.geometry.width||viewerSize.height!==frame.geometry.height));
-  const preferred=useRef(props.selectedCdpTargetId);
-  useEffect(()=>{preferred.current=props.selectedCdpTargetId;},[props.selectedCdpTargetId]);
   const followPreferred=useEffectEvent(()=>{
     const target=preferred.current;
-    if(target&&frame?.tabId===target){preferred.current=undefined;return;}
-    if(canChoose&&target&&frame?.tabs.some(tab=>tab.id===target)){
-      preferred.current=undefined;
+    if(canChoose&&target&&frame?.tabId!==target&&frame?.tabs.some(tab=>tab.id===target)){
       void input({type:'select-tab',targetId:target},false);
     }
   });
@@ -200,7 +205,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
       sentAt.current=Date.now();setCommandSeq(seq);
       await request(current.context,action.type==='select-tab'?'view-tab':'input',{command});
       if(endpoint.current!==current)return;
-      if(action.type==='select-tab'&&notify)selectedTab.current=action.targetId;
+      if(action.type==='select-tab'&&notify){selectedTab.current=action.targetId;lastViewedTab.current=action.targetId;}
       if(action.type==='type')setText('');
     }catch(cause){if(endpoint.current===current){setUncertain(true);setActionError(cause instanceof Error?cause.message:'Input was not confirmed. Reconnect and inspect before retrying.');}}
     finally{if(endpoint.current===current){inputLock.current=false;if(mounted.current)setPending(false);}}

@@ -48,13 +48,17 @@ export class RemoteBrowser {
       opener.on('popup',child=>{void (async()=>{
         const openerId=await this.tabs.browserTargetId(opener);
         if(this.selected!==openerId)return;
+        if(!/^https?:/.test(child.url())) {
+          // Launchers can open about:blank before navigating to their real player.
+          await child.waitForURL(url=>/^https?:$/.test(url.protocol),{timeout:15_000,waitUntil:'commit'});
+        }
         const id=await this.tabs.browserTargetId(child);
-        this.selected=id;this.frames.clear();
+        if(this.selected===openerId&&!child.isClosed()){this.selected=id;this.frames.clear();}
       })().catch(()=>{});});
     }
     const tabs=[];
     for(const page of pages)tabs.push({id:await this.tabs.browserTargetId(page),title:(await page.title()).slice(0,200),url:page.url()});
-    if(!tabs.some(tab=>tab.id===this.selected))this.selected=tabs[0]!.id;
+    if(!tabs.some(tab=>tab.id===this.selected))this.selected=(tabs.find(tab=>/^https?:/.test(tab.url))??tabs[0]!).id;
     const page=await this.tabs.selectBrowserPage(pages,0,this.selected!);
     const geometry=await this.geometry(page);
     const pixels=await this.capture(page,geometry,'jpeg');
