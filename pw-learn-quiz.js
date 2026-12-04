@@ -1766,7 +1766,7 @@ async function main() {
           if (checkboxes.every(choice => typeof choice.checked === 'boolean')) lastAnswer = {questionId:view.question.id,groupId,checkboxes};
         }
       }
-      const opened = popup && !switched ? await popup.resolve(extronRosterUrl.test(page.url()) ? 10000 : undefined) : null;
+      const opened = popup && !switched ? await popup.resolve(!launch && extronRosterUrl.test(page.url()) ? 10000 : undefined) : null;
       if (switched) popup?.close();
       if (launch && !opened && !switched) {
         await emitQuestion({question:'Extron did not open the selected assessment in a verified player. Check the VM tabs before trying Start again.'},page,browser);

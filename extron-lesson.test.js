@@ -56,14 +56,20 @@ test('Extron waits for the delayed player opened through its assessment launcher
     const old=await context.newPage();
     await old.goto(playerUrl);
     const watcher=await watchCoursePopup(roster,launcher);
+    const unrelated=await context.newPage();
+    await unrelated.goto(playerUrl);
     const child=roster.waitForEvent('popup',{timeout:5000});
     await roster.evaluate(url=>window.open(url,'ExtronLaunch'),launcher);
     const launchPage=await child;
     await launchPage.waitForLoadState();
-    await launchPage.evaluate(url=>setTimeout(()=>window.open(url,'ExtronPlayer'),350),playerUrl);
+    // Production opened Switching 11.198s after its launcher. Its CDP opener
+    // ID was intact even though Playwright returned null for wrapper.opener().
+    launchPage.opener=async()=>null;
+    await launchPage.evaluate(url=>setTimeout(()=>window.open(url,'ExtronPlayer'),11200),playerUrl);
     const fresh=await watcher.resolve();
     assert.equal(fresh.url(),playerUrl);
     assert.notEqual(fresh,old);
+    assert.notEqual(fresh,unrelated);
   } finally {await browser.close();}
 });
 
