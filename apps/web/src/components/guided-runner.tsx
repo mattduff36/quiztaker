@@ -57,7 +57,6 @@ export function GuidedRunner(props: {
   onConnect?: () => void;
   onRefreshTabs?: () => void;
   onPause?: () => void;
-  onViewBrowser?: () => void;
   taskReset?: number;
   freshTask?: boolean;
   preparing?: boolean;

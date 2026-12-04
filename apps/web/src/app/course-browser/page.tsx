@@ -26,7 +26,7 @@ export default async function CourseBrowserPage({searchParams}:{searchParams:Pro
     </main>
   );
   return <main className="h-dvh overflow-hidden bg-slate-950">
-    <RemoteBrowserView helperId={helper.id} fullPage responsive={supportsRemoteHelper(helper.version,56)} fitLargeViewport={supportsRemoteHelper(helper.version,57)}
+    <RemoteBrowserView helperId={helper.id} canCloseTab={supportsRemoteHelper(helper.version,64)} fullPage responsive={supportsRemoteHelper(helper.version,56)} fitLargeViewport={supportsRemoteHelper(helper.version,57)}
       selectedCdpTargetId={tab && /^[\w-]{1,200}$/.test(tab) ? tab : undefined}/>
   </main>;
 }

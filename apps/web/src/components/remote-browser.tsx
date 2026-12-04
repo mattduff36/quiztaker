@@ -18,11 +18,12 @@ function browserPoint(frame:RemoteFrame,image:HTMLImageElement,x:number,y:number
   };
 }
 
-export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:string;onManual?:()=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canPopOut?:boolean;responsive?:boolean;fitLargeViewport?:boolean}) {
+export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:string;onManual?:()=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canCloseTab?:boolean;canPopOut?:boolean;responsive?:boolean;fitLargeViewport?:boolean}) {
   const [receivedFrame,setFrame]=useState<RemoteFrame|null>(null);
   const [relay,setRelay]=useState<Relay>({});
   const [error,setError]=useState('');
   const [actionError,setActionError]=useState('');
+  const [closingTab,setClosingTab]=useState<{id:string;title:string;url:string}|null>(null);
   const [text,setText]=useState('');
   const [pending,setPending]=useState(false);
   const [commandSeq,setCommandSeq]=useState(0);
@@ -98,7 +99,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
           serverClock.current={epoch:stamp,receivedAt:performance.now()};
         }
         if(!currentState)return;
-        if(value.browserClosed){
+        if(value.browserClosed){setClosingTab(null);
           queue.current=[];preferred.current=undefined;lastViewedTab.current=null;selectedTab.current=null;
           pointerStart.current=null;minimumFrame.current=0;resizeAttempt.current={key:'',count:0};
           setFrame(null);setText('');setAddress(null);setScrollDraft(null);setUncertain(false);
@@ -114,7 +115,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
           if(image.tabId===preferred.current)preferred.current=undefined;
           if(!preferred.current&&(!selectedTab.current||selectedTab.current===image.tabId)){
             lastViewedTab.current=image.tabId;
-            onTab.current?.(image.tabId);
+            if(selectedTab.current===image.tabId)onTab.current?.(image.tabId);
             selectedTab.current=null;
           }
         }
@@ -345,6 +346,15 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
   const button='inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-40';
   const tool='grid size-10 shrink-0 place-items-center rounded-md text-slate-700 hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-cyan-700 disabled:opacity-35';
   const popOutHref=frame?.tabId?`/course-browser?tab=${encodeURIComponent(frame.tabId)}`:'/course-browser';
+  const closeTab = props.canCloseTab && frame ? (closingTab ? <div role="group" aria-label="Confirm VM tab closure" className="flex flex-wrap items-center gap-2">
+    <span>Close “{closingTab.title}” on the VM? Your local viewer will stay open.</span>
+    <button type="button" className={button} disabled={!canInput||frame.tabId!==closingTab.id||frame.geometry.url!==closingTab.url} onClick={()=>{
+      void input({type:'close-tab',targetId:closingTab.id});setClosingTab(null);
+    }}>Confirm close</button><button type="button" className={button} onClick={()=>setClosingTab(null)}>Cancel</button>
+  </div> : <button type="button" className={button} disabled={!canInput} onClick={()=>{
+    const tab=frame.tabs.find(item=>item.id===frame.tabId);
+    if(tab)setClosingTab({id:tab.id,title:tab.title||'Untitled tab',url:frame.geometry.url});
+  }}>Close VM tab</button>) : null;
   if(props.fullPage) return <section aria-label="Course browser" data-relay-transport={relay.transport} className="flex h-full min-h-0 flex-col">
     <header className="shrink-0 border-b border-slate-400 bg-slate-100 px-2 py-2 sm:px-4">
       <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -365,6 +375,7 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
         {frame&&relay.manual&&<button type="button" aria-label="Open VM keyboard" title="Open VM keyboard" onClick={()=>keyboardRef.current?.focus({preventScroll:true})} className={tool}><Keyboard className="size-4"/></button>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-slate-700">
+        {closeTab}
         {frame&&<label className="flex max-w-full items-center gap-2 font-semibold">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-8 min-w-0 max-w-[min(440px,65vw)] truncate rounded border border-slate-300 bg-white px-2 font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>}
         <p role="status">{relay.browserClosed?'The VM browser is closed.':error||actionError||(uncertain?'Input was not confirmed. Reconnect before retrying.':waiting?'Waiting for the VM to apply input…':relay.controlBlocked?'Another viewer has control or is releasing it.':relay.status?.includes('not confirmed')||relay.status==='Download started on the VM.'?relay.status:!frame?emptyMessage:relay.manual?'Click the page to type. F2 returns to the toolbar.':relay.reserved?'Waiting for automation to stop…':frame?'View only':'Connecting to the VM browser…')}</p>
       </div>
@@ -410,7 +421,8 @@ export function RemoteBrowserView(props:{helperId:string;selectedCdpTargetId?:st
       {actionError?<p role="alert" className="text-sm text-rose-800">{actionError}</p>:null}
       {uncertain?<p role="alert" className="text-sm text-amber-950">The last action could not be confirmed. Reconnect and inspect the page before trying again. It will not be repeated automatically.</p>:null}
       {error?<p role="alert" className="text-sm text-rose-800">{error}</p>:<p role="status" className="text-sm text-slate-600">{!visible?'Browser viewer paused while this page is hidden.':relay.status||'Connecting privately to your helper…'}{waiting?' · Waiting for input acknowledgement':''}</p>}
-      {frame?<label className="grid gap-2 text-sm font-semibold text-slate-800">Browser tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-12 w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 text-base font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>:null}
+      {closeTab}
+      {frame?<label className="grid gap-2 text-sm font-semibold text-slate-800">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-12 w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 text-base font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>:null}
     </header>
     <div className="min-h-40 bg-slate-950">
       {/* The image uses its intrinsic aspect ratio; taps map to existing CSS pixels, never device emulation. */}

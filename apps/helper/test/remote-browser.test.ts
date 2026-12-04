@@ -148,3 +148,26 @@ test('manual viewer matches a portrait viewport and restores the native VM viewp
     assert.equal(context.pages()[0],page);
   }finally{await browser.close();}
 });
+
+test('close-tab closes only the confirmed VM tab and keeps the browser available',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try{
+    const context=await browser.newContext();
+    const first=await context.newPage(),second=await context.newPage();
+    const adapter=new RemoteBrowser('http://127.0.0.1:1',browser);
+    const frame=await adapter.frame(true);
+    const command={type:'close-tab' as const,targetId:frame.tabId,frameId:frame.frameId,tabId:frame.tabId,geometry:frame.geometry};
+    await assert.rejects(adapter.input({...command,targetId:'wrong'},()=>true),/changed/);
+    await assert.rejects(adapter.input(command,()=>true,true),/View-only/);
+    await assert.rejects(adapter.input(command,()=>false),/expired/);
+    assert.equal(context.pages().length,2);
+    await adapter.input(command,()=>true);
+    assert.equal(context.pages().length,1);
+    assert.notEqual(first.isClosed(),second.isClosed());
+    await assert.rejects(adapter.input(command,()=>true),/stale/);
+    const last=await adapter.frame(true);
+    await adapter.input({...command,targetId:last.tabId,frameId:last.frameId,tabId:last.tabId,geometry:last.geometry},()=>true);
+    assert.notEqual((await adapter.frame(true)).tabId,last.tabId);
+    assert.equal(context.pages().length,1);
+  }finally{await browser.close();}
+});

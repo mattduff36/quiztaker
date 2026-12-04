@@ -4,7 +4,7 @@ import {getAuthenticatedUser} from '@/lib/auth';
 import {hasValidRequestOrigin} from '@/lib/security';
 import {finishOperatorTask} from '@/lib/task-completion';
 
-const schema=z.object({helperId:z.string().uuid(),jobId:z.string().uuid(),result:z.enum(['completed','failed']),note:z.string().max(1000).optional()});
+const schema=z.object({helperId:z.string().uuid(),jobId:z.string().uuid(),result:z.enum(['completed','failed']),note:z.string().max(1000).optional(),keepBrowserOpen:z.boolean().optional()});
 export async function POST(request:Request) {
   if(!hasValidRequestOrigin(request))return NextResponse.json({error:'Invalid request origin'},{status:403});
   const user=await getAuthenticatedUser();

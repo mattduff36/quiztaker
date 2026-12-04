@@ -31,7 +31,7 @@ export type RemoteAction =
   | { type: 'resize'; width: number; height: number }
   | { type: 'type'; text: string }
   | { type: 'key'; key: string }
-  | { type: 'select-tab'; targetId: string }
+  | { type: 'select-tab' | 'close-tab'; targetId: string }
   | { type: 'navigate'; url: string };
 export type RemoteInput = RemoteAction & { frameId: string; tabId: string; geometry: RemoteGeometry };
 export const REMOTE_KEYS = ['Enter', 'Tab', 'Shift+Tab', 'Escape', 'Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Control+A'] as const;
@@ -132,7 +132,7 @@ export function assertRemoteInput(value: unknown): asserts value is RemoteInput 
       break;
     case 'type': if (typeof v.text !== 'string' || v.text.length > 4000) throw new Error('Remote text is too long'); break;
     case 'key': if (!(REMOTE_KEYS as readonly string[]).includes(v.key)) throw new Error('Unsupported remote key'); break;
-    case 'select-tab': if (typeof v.targetId !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(v.targetId)) throw new Error('Invalid remote tab'); break;
+    case 'close-tab': case 'select-tab': if (typeof v.targetId !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(v.targetId)) throw new Error('Invalid remote tab'); break;
     case 'navigate': if (typeof v.url !== 'string' || v.url.length > 4000 || !safeRemoteUrl(v.url)) throw new Error('Use a public HTTPS address without credentials or a custom port'); break;
     default: throw new Error('Unsupported remote input');
   }

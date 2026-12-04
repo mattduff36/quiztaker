@@ -40,7 +40,7 @@ export default async function HelperPage() {
 
   if (vmId) return (
     <AppShell email={user.email}>
-      <PageFrame title="VM helper" description="Use View Browser in Operations to see or control the course browser from this device.">
+      <PageFrame title="VM helper" description="Open Operations to use the VM browser from this device.">
         <Panel title="Connection" className="mb-6">
           <div className="p-5 text-sm text-slate-700">
             <p role="status">{helper?.is_online ? 'Online' : 'Offline'}{helper ? ` · ${helper.device_name} · v${helper.version}` : ''}</p>

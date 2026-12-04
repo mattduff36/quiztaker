@@ -1,4 +1,4 @@
-import {armTaskFollowup} from './task-followup';
+import {armTaskFollowup,cancelTaskFollowup} from './task-followup';
 import { queryRows, withTransaction, type SqlQuery } from '@/lib/db';
 
 /** Connection housekeeping is not the user's course task. */
@@ -26,7 +26,7 @@ export async function readLatestTask(userId:string,helperId:string,query:SqlQuer
 }
 
 /** An operator closes a task, never changes the LMS or fabricates verified learning. */
-export async function finishOperatorTask(input:{userId:string;helperId:string;jobId:string;result:'completed'|'failed';note?:string},deps:Deps=defaults) {
+export async function finishOperatorTask(input:{userId:string;helperId:string;jobId:string;result:'completed'|'failed';note?:string;keepBrowserOpen?:boolean},deps:Deps=defaults) {
   return deps.transaction(async sql=>{
     // Same order as terminal ingestion/recovery; no helper -> job lock inversion.
     const [job]=await sql<TaskRow>(`select jobs.*,plans.label,plans.browser_session_id
@@ -39,6 +39,7 @@ export async function finishOperatorTask(input:{userId:string;helperId:string;jo
     const [latest]=await sql<{id:string}>(`select id from jobs where user_id=$1 and helper_id=$2 and not(capability_id=any($3::text[])) order by created_at desc,id desc limit 1`,[input.userId,input.helperId,MAINTENANCE_CAPABILITIES]);
     if(latest?.id!==job.id)throw new Error('The current task changed. Refresh before marking its result.');
     const previous=operatorResolution(job.outcome);
+    if(previous&&input.keepBrowserOpen)await cancelTaskFollowup(input.userId,input.helperId,input.jobId,sql);
     if(previous)return {ok:true,status:taskStillStopping(job,helper,deps.now().getTime())?'stopping':previous.result,jobId:job.id};
     const at=deps.now().toISOString();
     const resolution:TaskResolution={result:input.result,reportedBy:'operator',requestedAt:at,resolvedAt:at,...(input.note?.trim()?{note:input.note.trim().slice(0,1000)}:{})};
@@ -60,6 +61,7 @@ export async function finishOperatorTask(input:{userId:string;helperId:string;jo
         where id=$1 and user_id=$2 and helper_id=$3 and browser_session_id=$4`,[conversationId,input.userId,input.helperId,job.browser_session_id,turn]);
     }
     if(input.result==='completed')await armTaskFollowup(sql,{...job,status:'completed',outcome});
+    if(input.keepBrowserOpen)await cancelTaskFollowup(input.userId,input.helperId,input.jobId,sql);
     return {ok:true,status:taskStillStopping({...job,outcome},helper,deps.now().getTime())?'stopping':input.result,jobId:job.id};
   });
 }

@@ -63,9 +63,10 @@ const server=createServer(async(req,res)=>{
         value=await sharedOperations(store.userId,body,store);
       }
       else if(path==='/api/operations/remote'){
+        if(req.method==='GET'){res.writeHead(503);res.end();return;}
         wire.push(raw);
         if(relayOffline){res.writeHead(503,{'Content-Type':'application/json'});res.end('{"error":"Fixture relay disconnected"}');return;}
-        value=await remoteViewer(store.userId,body,store);
+        value={...await remoteViewer(store.userId,body,store),serverNow:Date.now()};
       }else if(path==='/api/operations/context')value={helper:{id:store.helperId,is_online:true,version:'1.0.48',protocol_version:2},session:session(),operatorActivity:activity(),activeJob:latest,learnerEnabled:true,captures:[],recentUrls:[]};
       else if(path==='/api/operations/activity'){
         if(body.action==='pause')store.paused=true;if(body.action==='resume')store.paused=false;
@@ -77,6 +78,7 @@ const server=createServer(async(req,res)=>{
           return Response.json({jobId:makeJob(body.capabilityId)});
         },store);
         res.writeHead(response.status,{'Content-Type':'application/json'});res.end(await response.text());return;
+      }else if(path==='/api/operations/tasks/finish'){jobs.get(body.jobId).status=body.result;latest=null;store.active=false;value={status:body.result};
       }else if(path.startsWith('/api/jobs/')){
         const job=jobs.get(path.split('/').at(-1));
         if(Date.now()-job.created>350&&!(holdTabRefresh&&job.capability_id==='list-tabs')){job.status=job.capability_id==='quiz-learn'?'awaiting-input':'completed';store.active=false;}
@@ -173,21 +175,19 @@ try{
   expect(starts).toEqual(['list-tabs','detect','learn-capture','quiz-learn']);
   await mobile.getByRole('textbox',{name:'Your reply',exact:true}).fill('Read the next topic.');
   await expect(desktop.getByRole('textbox',{name:'Your reply',exact:true})).toHaveValue('Read the next topic.');
-  await mobile.getByRole('button',{name:'View Browser',exact:true}).click();
-  await expect(desktop.getByRole('button',{name:'Task',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(mobile.getByRole('img',{name:/Live view/})).toBeVisible({timeout:15000});
   await expect(mobile.getByRole('button',{name:'Scroll down',exact:true})).toBeDisabled();
-  await expect(mobile.getByRole('combobox',{name:'Browser tab',exact:true})).toBeEnabled();
-  await mobile.getByRole('combobox',{name:'Browser tab',exact:true}).selectOption(tabIds[1]);
+  await expect(mobile.getByRole('combobox',{name:'VM tab',exact:true})).toBeEnabled();
+  await mobile.getByRole('combobox',{name:'VM tab',exact:true}).selectOption(tabIds[1]);
   await expect(courseButton(desktop,1)).toHaveAttribute('aria-pressed','true',{timeout:12000});
   await mobile.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));});
-  await expect.poll(()=>store.remote.size,{timeout:6000}).toBe(0);
+  await expect.poll(()=>store.remote.size,{timeout:6000}).toBe(1);
   await expect(desktop.getByRole('alert').filter({hasText:/connection|disconnected|unavailable/i})).toHaveCount(0);
   await mobile.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});document.dispatchEvent(new Event('visibilitychange'));});
   await expect(mobile.getByRole('img',{name:/Live view/})).toBeVisible({timeout:12000});
   await desktop.close(); // Private broker is independent of desktop Operations.
-  await expect(mobile.getByRole('combobox',{name:'Browser tab',exact:true})).toBeEnabled();
-  await mobile.getByRole('combobox',{name:'Browser tab',exact:true}).selectOption(tabIds[0]);
+  await expect(mobile.getByRole('combobox',{name:'VM tab',exact:true})).toBeEnabled();
+  await mobile.getByRole('combobox',{name:'VM tab',exact:true}).selectOption(tabIds[0]);
   await expect.poll(()=>store.draft?.draft.selectedTarget,{timeout:12000}).toBe(courseTargetId(0));
   localIdle=false;
   await mobile.getByRole('button',{name:'Take control',exact:true}).click();
@@ -216,7 +216,6 @@ try{
     await page.getByRole('button',{name:'Course and goal',exact:true}).click();
     await expect(page.getByLabel(/What would you like to achieve/)).toHaveValue(goal+' Mobile edit.');
     if(await page.getByRole('button',{name:'Close Course and goal',exact:true}).isVisible())await page.getByRole('button',{name:'Close Course and goal',exact:true}).click();
-    await page.getByRole('button',{name:'View Browser',exact:true}).click();
     await expect(page.getByRole('img',{name:/Live view/})).toBeVisible({timeout:12000});
     await noOverflow(page);
     await page.screenshot({path:`test-results/mobile-operations/browser-${viewport.width}.png`,fullPage:true});
@@ -226,7 +225,6 @@ try{
   await expect(mobile.getByRole('button',{name:'Float preview',exact:true})).toBeEnabled();
   await mobile.getByRole('button',{name:'Float preview',exact:true}).click();
   await expect(mobile.getByRole('button',{name:'Expand browser preview',exact:true})).toBeVisible();
-  await expect(mobile.getByRole('button',{name:'Task',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect.poll(()=>store.helper.remote_session_id,{timeout:8000}).toBe(null);
   await mobile.getByRole('button',{name:'Expand browser preview',exact:true}).click();
   await expect(mobile.getByRole('button',{name:'Take control',exact:true})).toBeEnabled({timeout:12000});
@@ -260,18 +258,19 @@ try{
   relayOffline=false;await mobile.getByRole('button',{name:'Reconnect',exact:true}).click();
   await expect(mobile.getByRole('img',{name:/Live view/})).toBeVisible({timeout:12000});
   await expect(mobile.getByText('View only',{exact:true})).toBeVisible();
-  await mobile.getByRole('button',{name:'Task',exact:true}).click();
   await mobile.getByRole('button',{name:'Course and goal',exact:true}).click();
   await expect(mobile.getByLabel(/What would you like to achieve/)).toHaveValue(goal+' Mobile edit.');
   await mobile.getByRole('button',{name:'Close Course and goal',exact:true}).click();
-  await mobile.getByRole('button',{name:'Close browser preview',exact:true}).click();
+  await mobile.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));});
   await expect.poll(()=>store.remote.size,{timeout:6000}).toBe(0);
   const atClose=captures;await new Promise(done=>setTimeout(done,2500));expect(captures-atClose).toBeLessThanOrEqual(1);
+  await mobile.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});document.dispatchEvent(new Event('visibilitychange'));});
   const observer=await client({width:1365,height:1000});
   await observer.getByRole('button',{name:'Course and goal',exact:true}).click();
   await expect(observer.getByLabel(/What would you like to achieve/)).toHaveValue(goal+' Mobile edit.');
   await observer.getByRole('button',{name:'Close Course and goal',exact:true}).click();
   await mobile.getByRole('button',{name:'New task',exact:true}).click();
+  await mobile.getByRole('alertdialog').getByRole('button',{name:'Successful'}).click();
   await expect(observer.getByRole('heading',{name:'Vitriol has a question',exact:true})).toHaveCount(0,{timeout:6000});
   await expect(observer.getByLabel(/What would you like to achieve/)).toHaveValue('Read the course material, follow its topics and panels, and retain it for later questions.');
   await observer.close();
@@ -287,7 +286,7 @@ try{
   expect(store.draft.draft).toEqual({});
   expect(await course.evaluate(()=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,x:screenX,y:screenY,outerWidth,outerHeight}))).toEqual(geometry);
   expect(errors.filter(error=>!/Another device/.test(error.message))).toEqual([]);
-  console.log('PASS two-device drafts/selection/questions/replies, session reset without stale local drafts, exclusive start, portrait/landscape/desktop, independent surfaces, real encrypted helper capture/tap/type/key/scroll/tab, idle gate, reconnect, viewer cleanup and unchanged browser geometry.');
+  console.log('PASS two-device drafts/selection/questions/replies, session reset without stale local drafts, exclusive start, portrait/landscape/desktop, combined task and browser view, real encrypted helper capture/tap/type/key/scroll/tab, idle gate, reconnect, viewer cleanup and unchanged browser geometry.');
 }finally{
   broker?.stop();await browser.close();await new Promise(done=>server.close(done));await rm(temp,{recursive:true,force:true});
 }

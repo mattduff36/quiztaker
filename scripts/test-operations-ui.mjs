@@ -24,7 +24,7 @@ import{ReviewList}from ${JSON.stringify(join(root,'apps/web/src/components/revie
 import{RevokeHelperButton}from ${JSON.stringify(join(root,'apps/web/src/components/revoke-helper-button.tsx').replaceAll('\\','/'))};
 import{AppShell}from ${JSON.stringify(join(root,'apps/web/src/components/app-shell.tsx').replaceAll('\\','/'))};
 import{RemoteBrowserView}from ${JSON.stringify(join(root,'apps/web/src/components/remote-browser.tsx').replaceAll('\\','/'))};
-function Fixture(){const[away,setAway]=React.useState(false);if(location.pathname==='/course-browser-test')return <main className="h-dvh overflow-hidden"><RemoteBrowserView helperId="${helperId}" fullPage/></main>;return <AppShell email="operator@example.invalid"><div className="fixture">{location.pathname==='/setup-test'?<><HelperOnboarding download={{status:'unavailable',url:null}} connection={{state:'not-paired'}}/><RevokeHelperButton helperId="${helperId}"/><ReviewList reviews={[{id:'review-1',type:'test',title:'Review example',detail:'Review this item',next_action:'Retry the page',created_at:new Date().toISOString()}]}/></>:away?<p>Another page</p>:<><button onClick={()=>setAway(true)}>Navigate fixture away</button><OperationsClient helperId="${helperId}"/></>}</div></AppShell>};createRoot(document.getElementById('root')!).render(<Fixture/>);`);
+function Fixture(){const[away,setAway]=React.useState(false);if(location.pathname==='/course-browser-test')return <main className="h-dvh overflow-hidden"><RemoteBrowserView helperId="${helperId}" canCloseTab fullPage/></main>;return <AppShell email="operator@example.invalid"><div className="fixture">{location.pathname==='/setup-test'?<><HelperOnboarding download={{status:'unavailable',url:null}} connection={{state:'not-paired'}}/><RevokeHelperButton helperId="${helperId}"/><ReviewList reviews={[{id:'review-1',type:'test',title:'Review example',detail:'Review this item',next_action:'Retry the page',created_at:new Date().toISOString()}]}/></>:away?<p>Another page</p>:<><button onClick={()=>setAway(true)}>Navigate fixture away</button><OperationsClient helperId="${helperId}"/></>}</div></AppShell>};createRoot(document.getElementById('root')!).render(<Fixture/>);`);
 await writeFile(join(temp,'navigation.ts'),`export const useRouter=()=>({refresh:()=>{}}); export const usePathname=()=>location.pathname;`);
 await build({plugins:[{name:'test-router',setup(build){build.onResolve({filter:/^next\/navigation$/},()=>({path:join(temp,'navigation.ts')}));}}],entryPoints:[join(temp,'entry.tsx')],outfile:join(temp,'app.js'),bundle:true,format:'iife',platform:'browser',jsx:'automatic',tsconfig:join(root,'apps/web/tsconfig.json'),define:{'process.env.NODE_ENV':'"test"','process.env':'{}'}});
 const css=await postcss([tailwind({base:join(root,'apps/web')})]).process(await readFile(join(root,'apps/web/src/app/globals.css'),'utf8'),{from:join(root,'apps/web/src/app/globals.css')});
@@ -217,6 +217,17 @@ try{
     await page.getByRole('button',{name:'Reconnect viewer'}).tap();
     await expect.poll(()=>actions.some(action=>action.type==='select-tab'&&action.targetId==='course')).toBe(true);
     await expect(page.getByRole('combobox',{name:'VM tab'})).toHaveValue('course');
+    await page.getByRole('button',{name:'Close VM tab',exact:true}).tap();
+    await page.getByRole('group',{name:'Confirm VM tab closure'}).getByRole('button',{name:'Cancel'}).tap();
+    expect(actions.some(action=>action.type==='close-tab')).toBe(false);
+    await page.getByRole('button',{name:'Close VM tab',exact:true}).tap();
+    tabId='blank';
+    await expect(page.getByRole('combobox',{name:'VM tab'})).toHaveValue('blank');
+    await expect(page.getByRole('button',{name:'Confirm close'})).toBeDisabled();
+    await page.getByRole('group',{name:'Confirm VM tab closure'}).getByRole('button',{name:'Cancel'}).tap();
+    await page.getByRole('button',{name:'Close VM tab',exact:true}).tap();
+    await page.getByRole('button',{name:'Confirm close'}).tap();
+    await expect.poll(()=>actions.find(action=>action.type==='close-tab')?.targetId).toBe('blank');
     closed=true;
     await expect(page.getByRole('status')).toHaveText('The VM browser is closed.');
     await expect(view).toHaveCount(0);
@@ -269,6 +280,32 @@ try{
     await page.close();
   }
   console.log('PASS restored course tabs appear without reload and the delayed recorder exposes Finish only after readiness.');
+  for(const result of ['completed','failed']){
+    const page=await browser.newPage(),fixture=state();
+    fixture.holdCapability='quick-scrape';fixture.connected=false;
+    fixture.task=fixture.latest={id:'previous',status:'running',capability_id:'quick-scrape',outcome:{}};
+    fixture.jobs.set('previous',fixture.task);fixture.waitForRecording=true;
+    let held=false;
+    await page.route('**/api/**',async route=>{
+      const req=route.request(),path=new URL(req.url()).pathname,body=req.postDataJSON()||{};
+      const {__status,...json}=reply(path,req.method(),body,Date.now(),fixture);
+      if(path==='/api/operations/tasks/finish'){held=true;fixture.task.stopping=true;expect(body.result).toBe(result);expect(body.keepBrowserOpen).toBe(true);}
+      if(path==='/api/operations/actions' && body.capabilityId==='start-browser'){expect(held).toBe(false);fixture.connected=true;}
+      await route.fulfill({status:__status||200,json});
+    });
+    await page.goto(url);
+    const newTask=page.getByRole('button',{name:'New task',exact:true});
+    await newTask.click();await page.getByRole('alertdialog').getByRole('button',{name:'Cancel'}).click();
+    expect(fixture.finishPosts).toBe(0);expect(fixture.task.status).toBe('running');
+    await newTask.click();await page.getByRole('alertdialog').getByRole('button',{name:result==='completed'?'Successful':'Failed'}).click();
+    await expect.poll(()=>fixture.finishPosts).toBe(1);
+    await expect(page.getByText('Waiting for the helper to finish its current operation…')).toBeVisible();
+    expect(fixture.starts||0).toBe(0);held=false;fixture.task.stopping=false;
+    await expect.poll(()=>fixture.starts).toBe(1);
+    await expect(page.getByRole('heading',{name:'Start a new task'})).toBeVisible();
+    await page.close();
+  }
+  console.log('PASS New task retains the active task on Cancel, records either result, waits for settlement and launches a closed VM browser once.');
   if(!process.argv.includes('--focus-selection')){
   for(const action of ['idle','click','wheel','key','motion']){
     const page=await browser.newPage({viewport:{width:390,height:844}}),fixture=state();
@@ -475,23 +512,15 @@ try{
     if (existingTask) {await page.getByRole('button',{name:'Task options',exact:true}).click();await expect(page.getByText('Course activity: Working', { exact: true })).toBeVisible();await page.getByRole('button',{name:'Close Task options',exact:true}).click();}
     else await expect(page.getByRole('textbox', { name: 'Website URL' })).toBeVisible();
     await page.getByRole('button', { name: 'New task', exact: true }).click();
+    if(existingTask)await page.getByRole('alertdialog').getByRole('button',{name:'Successful'}).click();
     await expect(page.getByRole('heading', { name: 'Start a new task', exact: true })).toBeFocused();
     await expect(page.getByRole('heading', { name: 'Current task', exact: true })).toBeHidden();
     const website = page.getByRole('textbox', { name: 'Website URL' });
     const open = page.getByRole('button', { name: 'Open URL', exact: true });
     await website.fill('https://example.invalid/course');
     if (existingTask) {
-      expect(cancellations).toBe(1);
-      await expect(open).toBeDisabled();
-      const course = page.getByRole('group', { name: 'Course tab', exact: true }).getByRole('button');
-      await course.click();
-      const goal = page.getByRole('textbox', { name: /What would you like to achieve/ });
-      await goal.fill('Read a different module');
-      const start = page.getByRole('button', { name: 'Start', exact: true });
-      await expect(start).toBeDisabled();
-      fixture.task.status = 'cancelled';
-      await expect(start).toBeEnabled();
-      await expect(goal).toHaveValue('Read a different module');
+      expect(cancellations).toBe(0);expect(fixture.finishPosts).toBe(1);
+      await expect(open).toBeEnabled();
     } else {
       expect(cancellations).toBe(0);
       await expect(open).toBeEnabled();
@@ -499,7 +528,7 @@ try{
       await expect.poll(() => opened).toBe('https://example.invalid/course');
       await expect(page.getByRole('group', { name: 'Course tab', exact: true }).getByRole('button')).toHaveCount(1);
     }
-    expect(fixture.finishPosts).toBe(0);
+    expect(fixture.finishPosts).toBe(existingTask?1:0);
     await page.close();
   }
   console.log('PASS new task from a blank browser and a running task, with separate draft and stop states.');
@@ -642,9 +671,7 @@ try{
     await expect.poll(()=>queued).toBe(1);
     if (transition === 'new-task') {
       await page.getByRole('button', { name: 'New task', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Start a new task', exact: true })).toBeVisible();
-      await page.getByRole('group', { name: 'Course tab', exact: true }).getByRole('button').click();
-      await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeDisabled();
+      await page.getByRole('alertdialog').getByRole('button',{name:'Failed'}).click();
     } else {
       if (transition === 'stop') await page.getByRole('button', { name: 'Stop', exact: true }).click();
       await page.getByRole('button', { name: 'Navigate fixture away', exact: true }).click();
@@ -653,7 +680,7 @@ try{
     await expect.poll(()=>fixture.jobs.size).toBeGreaterThan(0);
     if(transition !== 'navigate')await expect.poll(()=>deletes).toBe(1);
     else {await page.waitForTimeout(100);expect(deletes).toBe(0);}
-    if (transition === 'new-task') await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeEnabled();
+    if (transition === 'new-task') await expect(page.getByRole('heading', { name:'Start a new task', exact:true })).toBeVisible();
     await page.close();
   }
   console.log('PASS navigation preserves acknowledged jobs; Stop and New task cancel a late queued job.');

@@ -109,6 +109,14 @@ export class RemoteBrowser {
     switch(input.type) {
       case 'back':await page.goBack({waitUntil:'commit',timeout:5000});break;
       case 'forward':await page.goForward({waitUntil:'commit',timeout:5000});break;
+      case 'close-tab': {
+        if (input.targetId !== input.tabId || this.selected !== input.targetId) throw new Error('The selected VM tab changed.');
+        if (browser.contexts().flatMap(context => context.pages()).length === 1) await page.context().newPage();
+        if (!authorized() || this.selected !== input.targetId || page.isClosed() || page.url() !== frame.geometry.url) throw new Error('The selected VM tab changed.');
+        await page.close();
+        this.frames.clear();
+        break;
+      }
       case 'reload':await page.reload({waitUntil:'commit',timeout:5000});break;
       case 'stop':{
         const session = await page.context().newCDPSession(page);
