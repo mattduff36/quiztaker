@@ -19,10 +19,24 @@ export const browserClosedSql = `case when h.browser_change_token='offline' and 
     and j.capability_id in ('start-browser','close-browser')
   order by j.created_at desc limit 1
 ), false) else false end`;
+// The command and the current inventory are read in one database snapshot.
+export const browserLifecycleSql = `(select jsonb_build_object(
+  'id',j.id,'operation',j.capability_id,'status',j.status,'requestedAt',j.created_at,
+  'acknowledgedAt',coalesce((select e.occurred_at from job_events e where e.job_id=j.id and e.user_id=j.user_id and e.event='accepted' order by e.sequence limit 1),j.started_at),'finishedAt',j.finished_at,
+  'confirmedClosed',j.capability_id='close-browser' and j.status='completed' and coalesce(j.result->'result'->>'closed'='true',false) and h.browser_change_token='offline' and not coalesce(b.cdp_connected,false),
+  'connected',coalesce(h.browser_change_token<>'offline' and b.cdp_connected,false),
+  'discoveredAt',case when b.updated_at>=j.created_at and jsonb_array_length(b.tabs)>0 and b.cdp_connected then coalesce((
+    select t.finished_at from jobs t where t.user_id=h.user_id and t.helper_id=h.id and t.status='completed'
+      and t.created_at>=j.created_at and (t.capability_id='list-tabs' or t.capability_id='start-browser' and b.browser_change_token=h.browser_change_token)
+      and jsonb_typeof(t.result->'result'->'browserSession'->'tabs')='array'
+      and t.result->'result'->'browserSession'->'tabs' <> '[]'::jsonb
+    order by t.created_at,t.id limit 1),case when h.browser_change_token is null or b.browser_change_token=h.browser_change_token then b.updated_at end) end)
+  from jobs j left join lateral (select updated_at,tabs,cdp_connected,browser_change_token from browser_sessions where user_id=h.user_id and helper_id=h.id and closed_at is null order by updated_at desc limit 1) b on true
+  where j.user_id=h.user_id and j.helper_id=h.id and j.capability_id in ('start-browser','close-browser') order by j.created_at desc,j.id desc limit 1)`;
 async function ownHelper(sql: SqlQuery, userId: string, helperId: string, readBrowserState=false) {
   if (!isOperationalHelper(helperId)) throw new Error('Choose the active VM helper.');
-  const [helper] = await sql<{ remote_session_id: string | null; remote_lease_until: string | null; browser_closed:boolean }>(
-    `select remote_session_id,remote_lease_until,${readBrowserState?browserClosedSql:'false'} as browser_closed from helpers h where id=$1 and user_id=$2 and revoked_at is null for update of h`, [helperId,userId]);
+  const [helper] = await sql<{ remote_session_id: string | null; remote_lease_until: string | null; browser_closed:boolean;browser_lifecycle?:import('./browser-lifecycle').BrowserLifecycle }>(
+    `select remote_session_id,remote_lease_until,${readBrowserState?browserClosedSql:'false'} as browser_closed,${readBrowserState?browserLifecycleSql:'null'} as browser_lifecycle from helpers h where id=$1 and user_id=$2 and revoked_at is null for update of h`, [helperId,userId]);
   if (!helper) throw new Error('Helper not found');
   return helper;
 }
@@ -95,7 +109,7 @@ export async function remoteViewer(userId: string, input: {
         [session.id,userId,JSON.stringify({...input.command,...(input.action==='view-tab'?{viewOnly:true}:{})}),input.command.seq]);
       return {accepted:true};
     }
-    return {sessionId:session.id,helperKey:session.helper_key,browserClosed:helper.browser_closed===true,frame:helper.browser_closed||input.action==='keepalive'?null:session.frame,acknowledgedSeq:Number(session.acknowledged_seq),
+    return {sessionId:session.id,helperKey:session.helper_key,browserClosed:helper.browser_closed===true,lifecycle:helper.browser_lifecycle,frame:helper.browser_closed||input.action==='keepalive'?null:session.frame,acknowledgedSeq:Number(session.acknowledged_seq),
       shared, manual:!helper.browser_closed && (shared || mine) && session.ready, reserved:!shared && (mine || input.action==='control'),controlBlocked:!shared && leaseLive&&!mine,status:session.status};
   });
 }

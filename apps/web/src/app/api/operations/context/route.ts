@@ -1,3 +1,4 @@
+import {browserLifecycleSql} from '@/lib/remote-relay';
 import { vmHelperId } from '@/lib/helper-policy';
 import {readTaskFollowup} from '@/lib/task-followup';
 import { NextResponse } from 'next/server';
@@ -32,15 +33,15 @@ export async function GET() {
   const user = await getAuthenticatedUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const helper = await queryOne<Record<string, unknown>>(
-    `select presence.id, presence.device_name, presence.version, presence.is_online, presence.status,
-            helpers.protocol_version, helpers.supported_capabilities,helpers.browser_change_token,helpers.last_seen_at,
-            helpers.supports_self_update, helpers.update_requested_version, helpers.update_error,
-            helpers.update_phase, helpers.update_phase_version, helpers.update_phase_updated_at
+    `select ${browserLifecycleSql} as browser_lifecycle, presence.id, presence.device_name, presence.version, presence.is_online, presence.status,
+            h.protocol_version, h.supported_capabilities,h.browser_change_token,h.last_seen_at,
+            h.supports_self_update, h.update_requested_version, h.update_error,
+            h.update_phase, h.update_phase_version, h.update_phase_updated_at
      from helper_presence presence
-     join helpers on helpers.id = presence.id
+     join helpers h on h.id = presence.id
      where presence.user_id = $1 and presence.revoked_at is null and ($2::text is null or presence.id::text = $2)
      order by (presence.is_online is true) desc,
-              (helpers.platform = 'linux') desc, presence.last_seen_at desc nulls last
+              (h.platform = 'linux') desc, presence.last_seen_at desc nulls last
      limit 1`,
     [user.id, vmHelperId()],
   );

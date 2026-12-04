@@ -170,6 +170,7 @@ try{
     const jpeg=(await sharp({create:{width:720,height:480,channels:3,background:'#d4d4d8'}}).jpeg().toBuffer()).toString('base64');
     const geometry={width:720,height:480,dpr:1,scrollX:0,scrollY:0,url:'https://example.invalid/course'};
     const actions=[];
+    let lifecycle=null,holdFrame=false;
     let context,key,acknowledgedSeq=0,frameSeq=0,tabId='course',connections=0,closed=false,disconnected=false;
     await page.route('**/api/operations/remote*',async route=>{
       if(route.request().method()==='GET')return route.fulfill({status:503});
@@ -191,7 +192,7 @@ try{
       const frame=await sealRemote(key,context,'frame',++frameSeq,{
         frameId:`frame-${frameSeq}`,tabId,capturedAt:now,jpeg,geometry,tabs:[{id:'course',title:'Course'},{id:'blank',title:''}],
       },now);
-      await route.fulfill({json:{helperKey:helper.publicKey,serverNow:now,browserClosed:closed,shared:true,manual:!closed,reserved:false,acknowledgedSeq,frame}});
+      await route.fulfill({json:{helperKey:helper.publicKey,serverNow:now,browserClosed:closed,lifecycle,shared:true,manual:!closed,reserved:false,acknowledgedSeq,frame:holdFrame?null:frame}});
     });
     await page.goto(url+'/course-browser-test');
     await expect(page.getByRole('button',{name:'Take control'})).toHaveCount(0);
@@ -228,17 +229,28 @@ try{
     await page.getByRole('button',{name:'Close VM tab',exact:true}).tap();
     await page.getByRole('button',{name:'Confirm close'}).tap();
     await expect.poll(()=>actions.find(action=>action.type==='close-tab')?.targetId).toBe('blank');
-    closed=true;
-    await expect(page.getByRole('status')).toHaveText('The VM browser is closed.');
+    lifecycle={id:'closing-course',operation:'close-browser',status:'running',requestedAt:new Date().toISOString(),acknowledgedAt:null,finishedAt:null,confirmedClosed:false,connected:true,discoveredAt:null};
+    await expect(page.getByRole('status')).toHaveText('Closing the VM browser…');
+    await expect(view).toHaveCount(0);
+    closed=true;lifecycle={...lifecycle,status:'completed',confirmedClosed:true,connected:false,finishedAt:new Date().toISOString()};
+    await expect(page.getByRole('status')).toHaveText('Browser closed');
     await expect(view).toHaveCount(0);
     await expect(page.getByRole('combobox',{name:'VM tab'})).toHaveCount(0);
-    await expect(page.getByLabel('VM address')).toHaveValue('');
-    closed=false;
+    await expect(page.getByLabel('VM address')).toHaveCount(0);
+    const requestedAt=new Date().toISOString();
+    holdFrame=true;lifecycle={id:'next-start',operation:'start-browser',status:'queued',requestedAt,acknowledgedAt:null,finishedAt:null,confirmedClosed:false,connected:false,discoveredAt:null};
+    await expect(page.getByRole('status')).toHaveText('Starting the VM browser…');
+    closed=false;lifecycle={...lifecycle,status:'completed',finishedAt:new Date().toISOString(),connected:true};
+    await expect(page.getByRole('status')).toHaveText('Browser started. Connecting the live view…');
+    holdFrame=false;
+    await expect(page.getByText('Finding your course tabs…',{exact:true})).toBeVisible();
+    lifecycle.discoveredAt=new Date().toISOString();
     await expect(view).toBeVisible();
+    await expect(page.getByText('Finding your course tabs…',{exact:true})).toHaveCount(0);
     disconnected=true;
-    await expect(page.getByRole('status')).toContainText('Fixture relay disconnected.');
+    await expect(page.getByRole('status')).toContainText('Connection lost. Reconnecting…');
     await expect(view).toHaveCount(0);
-    await expect(page.getByLabel('VM address')).toHaveValue('');
+    await expect(page.getByLabel('VM address')).toHaveCount(0);
     disconnected=false;
     await expect(view).toBeVisible();
     await page.close();
@@ -305,6 +317,36 @@ try{
     await expect(page.getByRole('heading',{name:'Start a new task'})).toBeVisible();
     await page.close();
   }
+  {
+    const client=await browser.newContext(),fixture=state();
+    fixture.helperVersion='1.0.64';fixture.connected=false;
+    const closed={id:'previous-close',operation:'close-browser',status:'completed',requestedAt:new Date(Date.now()-60000).toISOString(),acknowledgedAt:null,finishedAt:new Date(Date.now()-50000).toISOString(),confirmedClosed:true,connected:false,discoveredAt:null};
+    let release;const held=new Promise(resolve=>{release=resolve;});let starts=0;
+    await client.route('**/api/**',async route=>{
+      const req=route.request(),path=new URL(req.url()).pathname,body=req.postDataJSON()||{};
+      if(path==='/api/operations/remote'){
+        if(req.method()==='GET')return route.fulfill({status:503});
+        return route.fulfill({json:{browserClosed:true,lifecycle:closed,shared:true,serverNow:Date.now()}});
+      }
+      if(path==='/api/operations/actions'&&body.capabilityId==='start-browser'){starts++;await held;}
+      const {__status,...json}=reply(path,req.method(),body,Date.now(),fixture);
+      if(path==='/api/operations/context')json.helper.browser_lifecycle=closed;
+      return route.fulfill({status:__status||200,json});
+    });
+    const operations=await client.newPage(),viewer=await client.newPage();
+    try{
+      await Promise.all([operations.goto(url),viewer.goto(url+'/course-browser-test')]);
+      await expect(viewer.getByText('Browser closed',{exact:true})).toBeVisible();
+      await expect(operations.getByRole('status').filter({hasText:/^Browser closed$/})).toBeVisible();
+      await operations.getByRole('button',{name:'Start browser',exact:true}).click();
+      await expect.poll(()=>starts).toBe(1);
+      await expect(viewer.getByText('Starting the VM browser…',{exact:true})).toBeVisible();
+      await expect(operations.getByRole('status').filter({hasText:/^Starting the VM browser…$/})).toBeVisible();
+      await expect(operations.getByRole('button',{name:'Start browser',exact:true})).toHaveCount(0);
+      await expect(viewer.getByRole('button',{name:'Refresh',exact:true})).toHaveCount(0);
+    }finally{release();await client.close();}
+  }
+  console.log('PASS Operations and its separate viewer show the same start before the helper acknowledges it, with no duplicate start.');
   console.log('PASS New task retains the active task on Cancel, records either result, waits for settlement and launches a closed VM browser once.');
   if(!process.argv.includes('--focus-selection')){
   for(const action of ['idle','click','wheel','key','motion']){
@@ -807,14 +849,14 @@ try{
     await expect(goal).toHaveValue('Read this course overview and ask me before continuing.');
     fixture.statusStale=true;
     await page.clock.fastForward(21_000);
-    await expect(services.getByRole('link',{name:'Browser: Check overdue',exact:true})).toBeVisible();
+    await expect(services.getByRole('link',{name:'Browser: Check overdue',exact:true})).toHaveCount(0);
     fixture.statusFailed=true;
     await page.clock.fastForward(21_000);
     await expect(services.getByRole('link',{name:'Website: Unavailable',exact:true})).toBeVisible();
     await expect(services.getByRole('link',{name:'Helper: Unknown',exact:true})).toBeVisible();
     fixture.statusFailed=false;fixture.statusStale=false;
     await page.clock.fastForward(41_000);
-    await expect(services.getByRole('link',{name:'Browser: Connected',exact:true})).toBeVisible();
+    await expect(services.getByRole('link',{name:'Browser: Connected',exact:true})).toHaveCount(0);
     // A real awaiting question survives a later maintenance job and pause/offline state.
     const task={id:'question-task',status:'completed',capability_id:'quiz-learn',input:{target:{targetId:'course',browserSessionId:'22222222-2222-4222-8222-222222222222'}}};
     fixture.jobs.set(task.id,task);fixture.latest=task;fixture.task=task;

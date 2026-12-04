@@ -59,7 +59,7 @@ export function ServiceStatusBar() {
     };
   }, []);
 
-  const indicators = serviceIndicators({ snapshot, now, failed, offline }).filter(item => item.id !== 'browser' || browserStatusRelevant(snapshot, pathname));
+  const indicators = serviceIndicators({ snapshot, now, failed, offline }).filter(item => item.id !== 'browser' || pathname!=='/'&&browserStatusRelevant(snapshot, pathname));
   return (
     <nav aria-label="Service status" className="sticky top-0 z-20 max-w-full border-b border-slate-200 bg-white px-3 sm:px-8 lg:px-12">
       <ul className="flex w-full items-center justify-between gap-2 text-[11px] text-slate-700 sm:justify-start sm:gap-5 sm:text-xs" aria-live="polite" aria-atomic="true">
