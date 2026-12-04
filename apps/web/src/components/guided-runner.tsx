@@ -46,7 +46,7 @@ export function GuidedRunner(props: {
   lastJob?: { diagnosis?: RunDiagnosis | null; result?: unknown; id: string; status: string; capability_id?: string; input?: { mode?: string; intent?: string; target?: { targetId?: string; browserSessionId?: string; fingerprint?: string } } } | null;
   outputJobId?: string;
   lastOutput: string;
-  courseLauncher?: ReactNode;
+  taskHeading?: ReactNode;
   sessionActions?: ReactNode;
   courseCoverage?: ReactNode;
   paused?: boolean;
@@ -556,13 +556,13 @@ taskInProgress || Boolean(recordingId) || settingsNeeded || Boolean(recordedStop
     {!connected && props.connection!=='connected' && !props.paused ? <div className="space-y-3" role="status"><h3 className="font-semibold text-slate-950">{props.connection==='helper-offline'?'The helper is offline':props.snapshotStale?'Let’s check your browser again':'Start your course browser'}</h3><p className="max-w-2xl text-sm leading-6 text-slate-600">{props.connection==='helper-offline'?'Course controls will become available when the helper reconnects.':'Use the browser window opened by Vitriol for your course. Sign in there if asked, then come back and choose the course tab below.'}</p>{props.connection==='helper-offline'?<a href="/helper" className="inline-flex min-h-11 items-center rounded-md bg-slate-950 px-4 text-sm font-semibold text-white">Check helper status</a>:<button type="button" disabled={busy||props.active||props.paused||props.suspended} onClick={props.snapshotStale?props.onRefreshTabs:props.onConnect} className="min-h-11 rounded-md bg-slate-950 px-4 text-sm font-semibold text-white disabled:opacity-40">{props.snapshotStale?'Check browser now':'Connect browser'}</button>}</div>:null}
     {focused ? activityPanel : null}
     <CourseSetup focused={focused}>
-    {props.courseLauncher}
+    {props.taskHeading}
     <div className="grid grid-cols-1 gap-5 border-t border-slate-200 pt-4 lg:grid-cols-2">
     <div className="min-w-0 space-y-2"><p className="text-sm font-semibold text-slate-800">Choose your course tab</p>
       <div id="guided-course-tab" role="group" aria-label="Course tab" className="flex min-w-0 flex-wrap gap-2">
         {courseTabs.map((tab) => <button key={tab.cdpTargetId || tab.targetId} type="button" data-target-id={tab.targetId} data-cdp-target-id={tab.cdpTargetId} aria-pressed={props.selectedTarget === tab.targetId} disabled={!connected || draftDisabled} onClick={() => { if (props.selectedTarget === tab.targetId) return; props.onSelect(tab.targetId); setChosenIntent(null); clearPageQuestion(); setStage('Ready when you are'); setMessage('Your course is selected. Check the goal, then start.'); }} className={`min-h-11 min-w-0 max-w-full flex-1 basis-56 break-words rounded-md border px-4 py-3 text-left text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 disabled:cursor-not-allowed disabled:opacity-40 ${props.selectedTarget === tab.targetId ? 'border-cyan-800 bg-cyan-800 text-white' : 'border-slate-300 bg-white text-slate-800 hover:border-cyan-700'}`}>{tab.title || 'Untitled page'} <span className="opacity-75">· tab {tab.index+1}</span></button>)}
       </div>
-      {selected?<p className="break-all text-xs leading-5 text-slate-500">{new URL(selected.url).origin}</p>:<p className="text-xs leading-5 text-slate-600">{connected&&courseTabs.length===0?'No course page is open yet. Enter its URL above.':'Only website tabs are shown. If your course is missing, open it in the Vitriol browser and refresh.'}</p>}
+      {selected?<p className="break-all text-xs leading-5 text-slate-500">{new URL(selected.url).origin}</p>:<p className="text-xs leading-5 text-slate-600">{connected&&courseTabs.length===0?'No course page is open yet. Enter its URL in the Course browser address bar.':'Only website tabs are shown. If your course is missing, open it in the Vitriol browser and refresh.'}</p>}
       {props.refreshError?<p role="alert" className="text-sm text-rose-800">{props.refreshError}</p>:null}
     </div>
     <div hidden={!selected || courseTabs.length===0} className="min-w-0 space-y-3"><fieldset aria-label="Course activity" disabled={draftDisabled} className="flex min-w-0 flex-wrap gap-2"><legend className="mb-2 text-sm font-semibold text-slate-800">What should Vitriol do?</legend>

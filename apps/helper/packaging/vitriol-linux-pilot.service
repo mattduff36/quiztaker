@@ -32,7 +32,7 @@ CPUWeight=10
 CPUQuota=35%
 MemoryHigh=850M
 MemoryMax=1150M
-TasksMax=180
+TasksMax=512
 
 [Install]
 WantedBy=multi-user.target

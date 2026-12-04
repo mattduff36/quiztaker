@@ -24,7 +24,7 @@ import{ReviewList}from ${JSON.stringify(join(root,'apps/web/src/components/revie
 import{RevokeHelperButton}from ${JSON.stringify(join(root,'apps/web/src/components/revoke-helper-button.tsx').replaceAll('\\','/'))};
 import{AppShell}from ${JSON.stringify(join(root,'apps/web/src/components/app-shell.tsx').replaceAll('\\','/'))};
 import{RemoteBrowserView}from ${JSON.stringify(join(root,'apps/web/src/components/remote-browser.tsx').replaceAll('\\','/'))};
-function Fixture(){const[away,setAway]=React.useState(false);if(location.pathname==='/course-browser-test')return <main className="h-dvh overflow-hidden"><RemoteBrowserView helperId="${helperId}" canCloseTab fullPage/></main>;return <AppShell email="operator@example.invalid"><div className="fixture">{location.pathname==='/setup-test'?<><HelperOnboarding download={{status:'unavailable',url:null}} connection={{state:'not-paired'}}/><RevokeHelperButton helperId="${helperId}"/><ReviewList reviews={[{id:'review-1',type:'test',title:'Review example',detail:'Review this item',next_action:'Retry the page',created_at:new Date().toISOString()}]}/></>:away?<p>Another page</p>:<><button onClick={()=>setAway(true)}>Navigate fixture away</button><OperationsClient helperId="${helperId}"/></>}</div></AppShell>};createRoot(document.getElementById('root')!).render(<Fixture/>);`);
+function Fixture(){const[away,setAway]=React.useState(false);if(location.pathname==='/embedded-browser-test')return <RemoteBrowserView helperId="${helperId}" canCloseTab/>;if(location.pathname==='/course-browser-test')return <main className="h-dvh overflow-hidden"><RemoteBrowserView helperId="${helperId}" canCloseTab fullPage/></main>;return <AppShell email="operator@example.invalid"><div className="fixture">{location.pathname==='/setup-test'?<><HelperOnboarding download={{status:'unavailable',url:null}} connection={{state:'not-paired'}}/><RevokeHelperButton helperId="${helperId}"/><ReviewList reviews={[{id:'review-1',type:'test',title:'Review example',detail:'Review this item',next_action:'Retry the page',created_at:new Date().toISOString()}]}/></>:away?<p>Another page</p>:<><button onClick={()=>setAway(true)}>Navigate fixture away</button><OperationsClient helperId="${helperId}"/></>}</div></AppShell>};createRoot(document.getElementById('root')!).render(<Fixture/>);`);
 await writeFile(join(temp,'navigation.ts'),`export const useRouter=()=>({refresh:()=>{}}); export const usePathname=()=>location.pathname;`);
 await build({plugins:[{name:'test-router',setup(build){build.onResolve({filter:/^next\/navigation$/},()=>({path:join(temp,'navigation.ts')}));}}],entryPoints:[join(temp,'entry.tsx')],outfile:join(temp,'app.js'),bundle:true,format:'iife',platform:'browser',jsx:'automatic',tsconfig:join(root,'apps/web/tsconfig.json'),define:{'process.env.NODE_ENV':'"test"','process.env':'{}'}});
 const css=await postcss([tailwind({base:join(root,'apps/web')})]).process(await readFile(join(root,'apps/web/src/app/globals.css'),'utf8'),{from:join(root,'apps/web/src/app/globals.css')});
@@ -253,6 +253,12 @@ try{
     await expect(page.getByLabel('VM address')).toHaveCount(0);
     disconnected=false;
     await expect(view).toBeVisible();
+    await page.goto(url+'/embedded-browser-test');
+    const address=page.getByRole('textbox',{name:'VM address'});
+    await expect(address).toBeEditable();
+    await address.fill('example.invalid/new-course');
+    await page.getByRole('button',{name:'Go to address'}).click();
+    await expect.poll(()=>actions.find(action=>action.type==='navigate')?.url).toBe('https://example.invalid/new-course');
     await page.close();
   }
   console.log('PASS phone-width VM viewer sends encrypted touch scroll, tap and text input.');
@@ -317,7 +323,7 @@ try{
     await expect(page.getByRole('heading',{name:'Start a new task'})).toBeVisible();
     await page.close();
   }
-  {
+  for(const launchButton of ['Start browser','New task']){
     const client=await browser.newContext(),fixture=state();
     fixture.helperVersion='1.0.64';fixture.connected=false;
     const closed={id:'previous-close',operation:'close-browser',status:'completed',requestedAt:new Date(Date.now()-60000).toISOString(),acknowledgedAt:null,finishedAt:new Date(Date.now()-50000).toISOString(),confirmedClosed:true,connected:false,discoveredAt:null};
@@ -338,7 +344,7 @@ try{
       await Promise.all([operations.goto(url),viewer.goto(url+'/course-browser-test')]);
       await expect(viewer.getByText('Browser closed',{exact:true})).toBeVisible();
       await expect(operations.getByRole('status').filter({hasText:/^Browser closed$/})).toBeVisible();
-      await operations.getByRole('button',{name:'Start browser',exact:true}).click();
+      await operations.getByRole('button',{name:launchButton,exact:true}).click();
       await expect.poll(()=>starts).toBe(1);
       await expect(viewer.getByText('Starting the VM browser…',{exact:true})).toBeVisible();
       await expect(operations.getByRole('status').filter({hasText:/^Starting the VM browser…$/})).toBeVisible();
@@ -530,7 +536,6 @@ try{
       fixture.jobs.set(fixture.task.id, fixture.task);
     }
     let cancellations = 0;
-    let opened = '';
     await page.route('**/api/**', async route => {
       const req = route.request();
       const path = new URL(req.url()).pathname;
@@ -539,37 +544,18 @@ try{
         cancellations++;
         return route.fulfill({ json: { ok: true } });
       }
-      if (path === '/api/operations/actions' && body.capabilityId === 'open-url') {
-        expect(body.confirm).toBe(true);
-        opened = body.capabilityInput.url;
-      }
-      if (path === '/api/operations/activity' && body.action === 'refresh' && opened) {
-        expect(body.force).toBe(true);
-        fixture.noCourse = false;
-      }
       const { __status, ...json } = reply(path, req.method(), body, Date.now(), fixture);
       await route.fulfill({ status: __status || 200, json });
     });
     await page.goto(url);
     if (existingTask) {await page.getByRole('button',{name:'Task options',exact:true}).click();await expect(page.getByText('Course activity: Working', { exact: true })).toBeVisible();await page.getByRole('button',{name:'Close Task options',exact:true}).click();}
-    else await expect(page.getByRole('textbox', { name: 'Website URL' })).toBeVisible();
+    else await expect(page.getByText('No course page is open yet. Enter its URL in the Course browser address bar.')).toBeVisible();
     await page.getByRole('button', { name: 'New task', exact: true }).click();
     if(existingTask)await page.getByRole('alertdialog').getByRole('button',{name:'Successful'}).click();
     await expect(page.getByRole('heading', { name: 'Start a new task', exact: true })).toBeFocused();
     await expect(page.getByRole('heading', { name: 'Current task', exact: true })).toBeHidden();
-    const website = page.getByRole('textbox', { name: 'Website URL' });
-    const open = page.getByRole('button', { name: 'Open URL', exact: true });
-    await website.fill('https://example.invalid/course');
-    if (existingTask) {
-      expect(cancellations).toBe(0);expect(fixture.finishPosts).toBe(1);
-      await expect(open).toBeEnabled();
-    } else {
-      expect(cancellations).toBe(0);
-      await expect(open).toBeEnabled();
-      await open.click();
-      await expect.poll(() => opened).toBe('https://example.invalid/course');
-      await expect(page.getByRole('group', { name: 'Course tab', exact: true }).getByRole('button')).toHaveCount(1);
-    }
+    await expect(page.getByRole('textbox',{name:'Website URL',exact:true})).toHaveCount(0);
+    expect(cancellations).toBe(0);
     expect(fixture.finishPosts).toBe(existingTask?1:0);
     await page.close();
   }

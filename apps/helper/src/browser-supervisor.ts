@@ -1,3 +1,4 @@
+import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
@@ -17,7 +18,7 @@ export async function ensureBrowser(): Promise<{ connected: boolean; pid?: numbe
   const child = spawn(process.env.QUIZTAKER_NODE_PATH || process.execPath, [script], {
     cwd: getAutomationRoot(),
     detached: true,
-    stdio: 'ignore',
+    stdio: ['ignore','pipe','ignore'],
     windowsHide: false,
     env: {
       ...process.env,
@@ -28,7 +29,30 @@ export async function ensureBrowser(): Promise<{ connected: boolean; pid?: numbe
   child.unref();
   writeState({ pid: child.pid, port: cdpPort() });
   rotateBrowserSession();
-  const connected = await waitForCdpState(true);
+  // Chromium exposes its port before Playwright finishes restoring the profile.
+  // Only the launcher can confirm that the context and its first page are usable.
+  const connected = await new Promise<boolean>((resolveReady) => {
+    const lines = createInterface({input:child.stdout});
+    let settled = false;
+    const finish = (ready:boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      lines.close();
+      child.stdout.resume();
+      resolveReady(ready);
+    };
+    const timer = setTimeout(() => {
+      if (child.pid && child.exitCode === null) killTree(child.pid);
+      finish(false);
+    }, 120_000);
+    lines.on('line', line => {
+      if (line === `CDP: http://127.0.0.1:${cdpPort()}`) void cdpReady().then(finish);
+    });
+    child.once('exit', () => finish(false));
+    child.once('error', () => finish(false));
+  });
+  if (!connected && child.pid && child.exitCode === null) killTree(child.pid);
   return { connected, pid: child.pid };
 }
 
@@ -36,10 +60,10 @@ export async function closeOwnedBrowser(): Promise<{ closed: boolean }> {
   const state = readState();
   // Give Chrome time to save the profile and exit before stopping its launcher.
   await runCloseScript();
-  let closed = await waitForCdpState(false, 10);
+  let closed = await waitForPortClosed(10);
   if (!closed && state.pid && state.port === cdpPort()) {
     killTree(state.pid);
-    closed = await waitForCdpState(false, 10);
+    closed = await waitForPortClosed(10);
   }
   if (closed) {
     writeState({ port: cdpPort() });
@@ -81,9 +105,9 @@ async function runCloseScript(): Promise<void> {
   });
 }
 
-async function waitForCdpState(connected: boolean, attempts = 20): Promise<boolean> {
+async function waitForPortClosed(attempts: number): Promise<boolean> {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (connected ? await cdpReady() : !(await browserPortOpen())) return true;
+    if (!(await browserPortOpen())) return true;
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 500));
   }
   return false;
@@ -102,13 +126,13 @@ function browserPortOpen(): Promise<boolean> {
   });
 }
 
-export function cdpReady(): Promise<boolean> {
-  return new Promise((resolvePromise) => {
-    const request = fetch(`http://127.0.0.1:${cdpPort()}/json/version`, { signal: AbortSignal.timeout(1500) })
-      .then((response) => resolvePromise(response.ok))
-      .catch(() => resolvePromise(false));
-    void request;
-  });
+export async function cdpReady(): Promise<boolean> {
+  try {
+    const response=await fetch(`http://127.0.0.1:${cdpPort()}/json/list`,{signal:AbortSignal.timeout(2500)});
+    if (!response.ok) return false;
+    const targets:unknown=await response.json();
+    return Array.isArray(targets) && targets.some(target=>target?.type==='page' && typeof target.webSocketDebuggerUrl==='string');
+  } catch { return false; }
 }
 
 function cdpPort(): number {

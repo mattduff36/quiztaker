@@ -409,6 +409,10 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
     </section>;
   }
   const discovery=stage==='discovering'?<div role="status" className="flex flex-wrap items-center gap-2 p-2 text-sm"><LoaderCircle className="size-4 animate-spin" aria-hidden="true"/>{browserStageLabel.discovering}{slow&&(props.onDiscover?<button type="button" className={button} onClick={props.onDiscover}>Check tabs again</button>:<a href="/" className="underline">Check tabs in Operations</a>)}</div>:null;
+  const addressBar=<form className="order-last flex min-w-0 flex-[1_0_100%] rounded-md border border-slate-300 bg-white sm:order-none sm:flex-1" onSubmit={event=>{event.preventDefault();navigate();}}>
+          <input aria-label="VM address" value={frame?(address??frame.geometry.url):''} onChange={event=>setAddress(event.target.value)} onKeyDown={event=>{if(event.key==='Escape')setAddress(null);}} readOnly={!relay.manual||!frame} maxLength={4000} spellCheck={false} autoComplete="off" className="min-h-10 min-w-0 flex-1 rounded-l-md px-3 font-mono text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-cyan-700 sm:text-sm"/>
+          <button type="submit" aria-label="Go to address" title="Go to address" disabled={!canInput||!address?.trim()} className={tool}><ArrowRight className="size-4"/></button>
+        </form>;
   if(props.fullPage) return <section aria-label="Course browser" data-relay-transport={relay.transport} className="flex h-full min-h-0 flex-col">
     <header className="shrink-0 border-b border-slate-400 bg-slate-100 px-2 py-2 sm:px-4">
       <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -418,10 +422,7 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
           <button type="button" aria-label="Stop loading" title="Stop loading" disabled={!canInput} onClick={()=>void input({type:'stop'})} className={tool}><Square className="size-3.5"/></button>
           <button type="button" aria-label="Refresh" title="Refresh" disabled={!canInput} onClick={()=>void input({type:'reload'})} className={tool}><RefreshCw className="size-4"/></button>
         </div>
-        <form className="order-last flex min-w-0 flex-[1_0_100%] rounded-md border border-slate-300 bg-white sm:order-none sm:flex-1" onSubmit={event=>{event.preventDefault();navigate();}}>
-          <input aria-label="VM address" value={frame?(address??frame.geometry.url):''} onChange={event=>setAddress(event.target.value)} onKeyDown={event=>{if(event.key==='Escape')setAddress(null);}} readOnly={!relay.manual||!frame} maxLength={4000} spellCheck={false} autoComplete="off" className="min-h-10 min-w-0 flex-1 rounded-l-md px-3 font-mono text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-cyan-700 sm:text-sm"/>
-          <button type="submit" aria-label="Go to address" title="Go to address" disabled={!canInput||!address?.trim()} className={tool}><ArrowRight className="size-4"/></button>
-        </form>
+        {addressBar}
         {relay.shared===false&&<button type="button" disabled={pending||(!relay.reserved&&(!fresh||relay.controlBlocked===true))} onClick={()=>void control(relay.reserved?'release':'control')} className={button}>
           <Hand className="size-4" aria-hidden="true"/>{relay.reserved?'Release control':'Take control'}
         </button>}
@@ -476,6 +477,7 @@ export function RemoteBrowserView(props:{helperId:string;lifecycle?:BrowserLifec
       {actionError?<p role="alert" className="text-sm text-rose-800">{actionError}</p>:null}
       {uncertain?<p role="alert" className="text-sm text-amber-950">The last action could not be confirmed. Reconnect and inspect the page before trying again. It will not be repeated automatically.</p>:null}
       {error?<p role="alert" className="text-sm text-rose-800">{error}</p>:<p role="status" className="text-sm text-slate-600">{!visible?'Browser viewer paused while this page is hidden.':relay.status||'Connecting privately to your helper…'}{waiting?' · Waiting for input acknowledgement':''}</p>}
+      {frame&&addressBar}
       {discovery}
       {closeTab}
       {frame?<label className="grid gap-2 text-sm font-semibold text-slate-800">VM tab<select value={frame.tabId} disabled={!canChoose} onChange={event=>{preferred.current=undefined;void input({type:'select-tab',targetId:event.target.value});}} className="min-h-12 w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 text-base font-normal">{frame.tabs.map(tab=><option key={tab.id} value={tab.id}>{tab.title||'Untitled tab'}</option>)}</select></label>:null}

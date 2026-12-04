@@ -73,6 +73,7 @@ async function launch() {
   seedBookmarks();
   const opts = {
     headless: false,
+    timeout: 90_000, // Restoring a persistent profile on a CPU-limited VM can take longer than the default.
     chromiumSandbox: true,
     viewport: null, // use the real window size, not a fixed viewport
     args: [

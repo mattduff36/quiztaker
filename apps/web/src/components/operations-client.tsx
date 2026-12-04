@@ -298,7 +298,7 @@ function OperationsSession(props:{helperId:string}) {
   useEffect(()=>{if(wasPaused.current&&!activity.paused)browserRefreshGate.current.activate(contextRef.current?.helper?.last_seen_at);wasPaused.current=activity.paused;},[activity.paused]);
 
   const refreshBrowser = useCallback(async(force=false)=>{
-    if ((!force && !context?.session?.cdp_connected) || refreshLock.current || refreshPending || actionLock.current || guidedLock.current || updateBusy || !activity.ready || activity.paused || !visible || operationBusy || guidedBusy || active || replacingHelper || !context?.helper?.is_online) return;
+    if (context?.helper?.browser_change_token==='offline' || context?.helper?.browser_lifecycle?.confirmedClosed || (!force && !context?.session?.cdp_connected) || refreshLock.current || refreshPending || actionLock.current || guidedLock.current || updateBusy || !activity.ready || activity.paused || !visible || operationBusy || guidedBusy || active || replacingHelper || !context?.helper?.is_online) return;
     const afterOpen = refreshAfterOpen.current;
     if (!force && Date.now() - browserProbe.current < (afterOpen ? 2_000 : BROWSER_REFRESH_MS)) return;
     browserProbe.current=Date.now();
@@ -313,7 +313,7 @@ function OperationsSession(props:{helperId:string}) {
       setRefreshError('');await load();
     }     catch(cause){if(generation!==draftGeneration.current)return;if(afterOpen)refreshAfterOpen.current=false;setRefreshPending(false);setRefreshError(errorMessage(cause,'Could not refresh browser tabs. Check the helper and retry.'));}
     finally { refreshLock.current=false; }
-  },[refreshPending,awaitingQuestion,activity.ready,activity.paused,visible,operationBusy,guidedBusy,active,replacingHelper,updateBusy,finishedTask,context?.helper?.is_online,context?.session?.cdp_connected,props.helperId,load]);
+  },[refreshPending,awaitingQuestion,activity.ready,activity.paused,visible,operationBusy,guidedBusy,active,replacingHelper,updateBusy,finishedTask,context?.helper?.is_online,context?.helper?.browser_change_token,context?.helper?.browser_lifecycle?.confirmedClosed,context?.session?.cdp_connected,props.helperId,load]);
 
   const discoveryAttempt=useRef<string|null>(null);
   useEffect(()=>{
@@ -647,10 +647,10 @@ function OperationsSession(props:{helperId:string}) {
     }
     setReplacement(null);
     actionLock.current=true;setBusy(true);setError('');
-    let clearIntent=managed&&!decision&&closed?signalBrowserIntent(props.helperId,'start-browser',lifecycle?.id??null):null;
+    let clearIntent=managed&&!decision&&(closed||readiness==='browser-offline'||readiness==='browser-unknown')?signalBrowserIntent(props.helperId,'start-browser',lifecycle?.id??null):null;
     const readContext=async()=>readJsonResponse<ContextResponse>(await fetch('/api/operations/context',{cache:'no-store',signal:AbortSignal.timeout(15_000)}),'Could not check the VM browser.');
-    const waitUntil=async(ready:(value:ContextResponse)=>boolean,message:string)=>{
-      const end=Date.now()+90_000;
+    const waitUntil=async(ready:(value:ContextResponse)=>boolean,message:string,timeout=90_000)=>{
+      const end=Date.now()+timeout;
       do {
         const value=await readContext();
         if(!value.helper?.is_online)throw new Error('The helper is offline. Reconnect it and retry New task.');
@@ -677,7 +677,7 @@ function OperationsSession(props:{helperId:string}) {
       }
       setActionLabel('Waiting for the helper to finish its current operation…');
       const settled=await waitUntil(value=>!guidedLock.current&&!isRunningJob(value.activeJob)&&!value.latestTask?.stopping,'The previous operation is still stopping. Retry New task once it finishes.');
-      if(connectionState(settled,false)!=='connected'){
+      if(settled.helper?.browser_lifecycle?.confirmedClosed||connectionState(settled,false)!=='connected'){
         if(managed&&!clearIntent)clearIntent=signalBrowserIntent(props.helperId,'start-browser',settled.helper?.browser_lifecycle?.id??null);
         setActionLabel('Starting the VM browser…');
         await shared.begin();
@@ -688,8 +688,10 @@ function OperationsSession(props:{helperId:string}) {
           if(!startupId)throw new Error('The helper did not accept the browser startup request.');
           await waitUntil(value=>{
             if(value.activeJob?.id===startupId&&['failed','cancelled','expired'].includes(value.activeJob.status))throw new Error('The helper could not start the VM browser. Check the helper and retry New task.');
-            return connectionState(value,false)==='connected';
-          },'The VM browser did not connect. Check the helper and retry New task.');
+            const operation=value.helper?.browser_lifecycle;
+            if(operation?.id===startupId&&['failed','cancelled','expired'].includes(operation.status))throw new Error('The VM browser launcher failed. Check the helper and retry New task.');
+            return (!managed||operation?.id===startupId&&operation.status==='completed')&&connectionState(value,false)==='connected';
+          },'The VM browser did not connect. Check the helper and retry New task.',150_000);
         }finally{await shared.end();}
       }
       browserRefreshGate.current.activate();contextRequest.current+=1;draftGeneration.current+=1;draftMode.current=true;
@@ -749,13 +751,7 @@ function OperationsSession(props:{helperId:string}) {
   if(readiness==='helper-offline' && view==='normal' && !foregroundActive && !awaitingQuestion && !replacingHelper && !taskRecordedHere) {
     return <HelperWelcome helper={context?.helper??null} onCheck={load} onAdvanced={()=>setView('advanced')}/>;
   }
-  const courseLauncher = normalCourseVisible && (!hasCourseTab || freshDraft) ? <form className="flex flex-wrap items-end gap-3 rounded-md bg-slate-50 p-4" onSubmit={(event) => {
-        event.preventDefault();
-        if (protocolReady) void run('open-url', { capabilityId: 'open-url', url: url.trim() }, true);
-      }}>
-        <div className="w-full"><h3 ref={newTaskHeading} tabIndex={-1} className="font-semibold text-slate-950">{freshDraft ? 'Start a new task' : 'Open your course'}</h3></div>
-        {openUrlFields('course-url')}
-      </form> : null;
+  const taskHeading=freshDraft?<h3 ref={newTaskHeading} tabIndex={-1} className="font-semibold text-slate-950">Start a new task</h3>:null;
   const showTaskSummary = view === 'advanced' || forceCloseOffer || (displayedJob?.capability_id !== 'quick-scrape'
     && ((foregroundActive && isTaskJob(displayedJob) && (!finishedTask || finishedTask.stopping)) || awaitingQuestion
       || (normalCourseVisible && ((isTaskJob(displayedJob) && !finishedTask) || taskRecordedHere))));
@@ -826,7 +822,7 @@ function OperationsSession(props:{helperId:string}) {
       {!(managed&&(lifecycleBusy||closed||closingJobId||actionLabel==='Starting browser…'&&operationBusy||actionLabel==='Closing the VM browser…'&&operationBusy))&&(operationBusy || closingJobId || refreshPending || backgroundRefresh || (active && !guidedBusy && !isTaskJob(job)) || (freshDraft && Boolean(finishedTask?.stopping))) ? <div role="status" aria-live="polite" aria-busy="true" data-testid="operations-loading-footer" className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex min-h-8 items-center justify-center gap-2 border-t border-slate-200 bg-white/95 px-4 py-1.5 text-xs text-slate-600 shadow-sm backdrop-blur-sm lg:left-[250px]"><LoaderCircle className="size-3 shrink-0 animate-spin" aria-hidden="true"/><span>{operationBusy ? actionLabel : closingJobId ? 'Closing the course browser…' : freshDraft && (foregroundActive || guidedBusy) ? 'The helper is finishing the previous operation. You can prepare your next task now.' : refreshPending || backgroundRefresh ? 'Checking course browser tabs…' : job?.status === 'queued' ? 'Queued — waiting for the helper…' : 'Waiting for the current helper job…'}</span></div> : null}
       <div role="tabpanel" id={`${viewId}-normal-panel`} aria-labelledby={`${viewId}-normal-tab`} hidden={view !== 'normal'}>
       <div className="grid min-w-0 items-start gap-5 2xl:grid-cols-2">
-      <div className="min-w-0" hidden={!normalCourseVisible}><GuidedRunner shared={shared} key={newTask} freshTask={newTask > 0} preparing={freshDraft} courseLauncher={courseLauncher} sessionActions={view === 'normal' && normalCourseVisible ? sessionActions : null} courseCoverage={hasCourseTab ? <CourseCoverage courses={context?.courseCoverage || []} /> : null} helperId={props.helperId} session={session} selectedTarget={selectedTarget} onSelect={setSelectedTarget}
+      <div className="min-w-0" hidden={!normalCourseVisible}><GuidedRunner shared={shared} key={newTask} freshTask={newTask > 0} preparing={freshDraft} taskHeading={taskHeading} sessionActions={view === 'normal' && normalCourseVisible ? sessionActions : null} courseCoverage={hasCourseTab ? <CourseCoverage courses={context?.courseCoverage || []} /> : null} helperId={props.helperId} session={session} selectedTarget={selectedTarget} onSelect={setSelectedTarget}
         ready={guidedBrowserReady && protocolReady && !operationBusy && !guidedBusy && activity.ready && !activity.paused && !replacingHelper && !updateBusy && shared.ready && !shared.snapshot.manual && !shared.otherWorkflow} active={foregroundActive} refreshing={backgroundRefresh || refreshPending} onBusy={onGuidedBusy} onRefresh={load}
         suspended={replacingHelper || updateBusy || operationBusy || shared.snapshot.manual || shared.otherWorkflow} paused={activity.paused||!activity.ready} connection={readiness} onConnect={()=>void run('start-browser',{capabilityId:'start-browser'},true)} onRefreshTabs={()=>void refreshBrowser(true)} refreshError={refreshError} snapshotStale={snapshotStale}
         lastJob={displayedJob} lastOutput={output} outputJobId={outputJobId} taskReset={taskReset} finalized={Boolean(finishedTask) || verifiedTaskComplete} onStopControl={registerGuidedStop} onAwaitingQuestion={setAwaitingQuestion} onTaskStart={()=>{draftGeneration.current+=1;draftMode.current=true;setTaskRecordedHere(false);dismissedTask.current=finishedTask?.jobId ?? displayedJob?.id ?? context?.latestTask?.id ?? null;setJob(null);setOutput('');setOutputJobId('');setFinishedTask(null);contextRequest.current+=1;}} onJob={(next)=>{contextRequest.current+=1;if(isTaskJob(next))draftMode.current=false;setJob(current=>({...next,capability_id:next.capability_id ?? (current?.id===next.id ? current.capability_id : undefined)}));}} />
