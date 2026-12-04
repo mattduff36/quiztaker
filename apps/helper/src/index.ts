@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { PROTOCOL_VERSION, classifyOutcome, getCapability, type LearnerSnapshot } from '@quiztaker/core';
 import { ControlPlaneClient } from './client.js';
@@ -18,7 +18,7 @@ import {
   pairInteractively,
   resolveHelperLaunch,
 } from './pairing.js';
-import { isAllowedArtifact } from './artifacts.js';
+import { isUploadableArtifact } from './artifacts.js';
 import { LocalHistorySync } from './sync.js';
 import { migrateLegacyLocalData } from './migrate.js';
 import { HELPER_VERSION } from './version.js';
@@ -28,6 +28,7 @@ import { HelperTerminal } from './terminal-ui.js';
 import { askCoordinator, askHostedCoordinator, coordinateDecision } from './coordination.js';
 import { restoreHelperWindowPlacement } from './window-placement.js';
 import {BrowserChanges} from './browser-changes.js';
+import { VmPressureSampler } from './vm-pressure.js';
 import { RemoteBroker } from './remote.js';
 
 let isStopping = false;
@@ -90,6 +91,7 @@ async function main(): Promise<void> {
     message => terminal?.activity(message));
   remote.start((onWake, signal) => client.watchRemote(onWake, signal));
   const browserChanges=new BrowserChanges(Number(process.env.PLAYWRIGHT_CDP_PORT||9222));
+  const pressure = linuxPilot ? new VmPressureSampler() : null;
   const historySync = new LocalHistorySync(
     payload => client.syncHistory(payload),
     error => console.error('Local history sync deferred; heartbeat and job polling remain available:', error instanceof Error ? error.message : error),
@@ -103,6 +105,7 @@ async function main(): Promise<void> {
       await replayBeforeHeartbeat((jobId, event) => client.sendEvent(jobId, event));
       void browserChanges.connect();
       const heartbeat = await client.heartbeat({
+        ...(pressure ? { vmPressure: await pressure.current() } : {}),
         browserChangeToken:browserChanges.token,
         ...(attentionJobId ? {attentionJobId} : {}),
         ...(runningJob
@@ -225,16 +228,24 @@ async function main(): Promise<void> {
           void run.completion
             .then(async ({ code, output }) => {
               const outcome = classifyOutcome({ script: envelope.payload.script, code, output });
+              let uploadFailed = false;
               for (const artifact of outcome.artifacts ?? []) {
                 const file = isAbsolute(artifact) ? artifact : resolve(getAutomationRoot(), artifact);
-                if (existsSync(file) && isAllowedArtifact(file)) await client.uploadArtifact(jobId, file);
+                try {
+                  if (isUploadableArtifact(file)) await client.uploadArtifact(jobId, file);
+                } catch (error) {
+                  uploadFailed = true;
+                  console.error('Could not upload the saved artifact:', error);
+                }
               }
               if (!action || isStopping) return;
               if (capability === 'quiz-learn' || capability === 'class-batch' || capability === 'cert-batch') attentionJobId = outcome.outcome === 'success' ? null : jobId;
               if (outcome.status === 'needs-user-input') terminal?.activity('Waiting for your input in Operations.', 'warning');
+              else if (outcome.status === 'capture-written') terminal?.activity('Page material saved on the helper.', 'ready');
               else if (outcome.outcome === 'success') terminal?.activity(`Ready · Finished ${action}`, 'ready');
               else if (outcome.outcome === 'cancelled' || activeJob.cancelRequested) terminal?.activity(`Stopped · ${action}`);
               else terminal?.activity(`Needs attention · ${action}. See Operations.`, 'warning');
+              if (uploadFailed) terminal?.activity('An artifact could not be uploaded. The local copy is available on the helper.', 'warning');
             })
             .catch((error: unknown) => {
               console.error('Job failed:', error);

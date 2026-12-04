@@ -31,6 +31,7 @@ export class MobileStore {
     else if(q.startsWith('select (remote_lease_until'))result=own?[{manual:live()}]:[];
     else if(q.startsWith('select id from browser_sessions'))result=own?[{id:this.sessionId}]:[];
     else if(q.startsWith('delete from remote_sessions')&&q.includes('expires_at')){for(const [id,row] of this.remote)if(row.helper_id===v[0]&&row.user_id===v[1]&&Date.parse(String(row.expires_at))<=this.now())this.remote.delete(id);}
+    else if(q.startsWith('delete from remote_sessions where id=$1 and client_id=$2')){const row=this.remote.get(String(v[0]));if(row&&row.client_id===v[1]&&row.user_id===v[2]&&row.helper_id===v[3])this.remote.delete(String(v[0]));}
     else if(q.startsWith('delete from remote_sessions')&&q.includes('client_id')){for(const [id,row] of this.remote)if(row.helper_id===v[0]&&row.user_id===v[1]&&row.client_id===v[2])this.remote.delete(id);}
     else if(q.startsWith('delete from remote_sessions')){const row=this.remote.get(String(v[0]));if(row?.user_id===v[1])this.remote.delete(String(v[0]));}
     else if(q.startsWith('select count(*) from remote_sessions'))result=[{count:String([...this.remote.values()].filter(row=>row.helper_id===v[0]&&row.user_id===v[1]).length)}];

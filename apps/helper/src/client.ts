@@ -62,6 +62,7 @@ export class ControlPlaneClient {
   async heartbeat(state: {
     status: 'online' | 'busy';
     browserChangeToken?:string;
+    vmPressure?: import('@quiztaker/core').VmPressure | null;
     activeJobId?: string;
     attentionJobId?: string;
     updateError?: string;
@@ -72,6 +73,7 @@ export class ControlPlaneClient {
       method: 'POST',
       body: JSON.stringify({
         status: state.status,
+        vmPressure: state.vmPressure,
         ...(state.browserChangeToken?{browserChangeToken:state.browserChangeToken}:{}),
         ...(state.activeJobId ? { activeJobId: state.activeJobId } : {}),
         ...(state.attentionJobId ? { attentionJobId: state.attentionJobId } : {}),

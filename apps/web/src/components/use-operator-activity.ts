@@ -5,7 +5,7 @@ import { OPERATOR_IDLE_MS, OPERATOR_WARNING_MS } from '@/lib/operations-policy';
 import { readJsonResponse } from '@/lib/operations-readiness';
 import type { OperatorActivity } from '@/lib/operator-activity';
 
-export function useOperatorActivity(helperId: string) {
+export function useOperatorActivity(helperId: string, enabled = true) {
   const [ready,setReady] = useState(false), [paused,setPaused] = useState(false);
   const [remaining,setRemaining] = useState(OPERATOR_IDLE_MS), [error,setError] = useState('');
   const pausePending = useRef(false);
@@ -26,9 +26,16 @@ export function useOperatorActivity(helperId: string) {
     } catch (cause) {if(document.visibilityState!=='hidden')setError(cause instanceof Error?cause.message:'Could not update session protection.');return null;}
   },[helperId,sync]);
   const pause = useCallback(async()=>{if(controlLock.current)return;controlLock.current=true;setPending(true);pausePending.current=true;isPaused.current=true;setPaused(true);try {await send('pause');} finally {pausePending.current=false;controlLock.current=false;setPending(false);}},[send]);
-  const expire = useCallback(async()=>{isPaused.current=true;setPaused(true);await send('check');},[send]);
+  const checkingExpiry = useRef(false);
+  const expire = useCallback(async()=>{
+    if(checkingExpiry.current)return;
+    checkingExpiry.current=true;
+    // Another viewer may have renewed the server deadline while this tab was hidden.
+    try { await send('check'); } finally { checkingExpiry.current=false; }
+  },[send]);
   const resume = useCallback(async()=>{if(controlLock.current)return;controlLock.current=true;setPending(true);try{await send('resume');}finally{controlLock.current=false;setPending(false);}},[send]);
   useEffect(()=>{
+    if (!enabled) return;
     void send('check');
     let lastPost=0, lastInput=0, trailing:ReturnType<typeof setTimeout>|undefined;
     const activity=(event:Event)=>{
@@ -49,6 +56,6 @@ export function useOperatorActivity(helperId: string) {
       if(left===0)void expire();
     },1000);
     return()=>{clearInterval(timer);clearTimeout(trailing);events.forEach(name=>window.removeEventListener(name,activity));};
-  },[send,expire]);
+  },[enabled,send,expire]);
   return {pending,ready,paused,remainingMs:remaining,warning:!paused&&remaining<=OPERATOR_WARNING_MS,error,sync,pause,resume,check:()=>send('check')};
 }

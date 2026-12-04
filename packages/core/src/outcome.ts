@@ -100,8 +100,11 @@ export function classifyOutcome(input: {
     return result;
   }
 
-  if (input.script === 'pw-learn-capture.js' && /"ok"\s*:\s*true/i.test(text)) {
-    return { outcome: 'success', verified: true, status: 'capture-written', artifacts };
+  if (input.script === 'pw-learn-capture.js') {
+    if (capture && /"ok"\s*:\s*true/i.test(text) && /"fingerprint"\s*:\s*"[^"]+"/i.test(text)) {
+      return { outcome: 'success', verified: true, status: 'capture-written', artifacts };
+    }
+    return { outcome: 'failure', verified: false, status: 'capture-missing', failureSignature: 'capture-missing', artifacts };
   }
   if (/(\d+)\/\1\s+confirmed (?:Successful|complete)/i.test(text)) {
     return { outcome: 'success', verified: true, status: 'all-targets-complete', artifacts };

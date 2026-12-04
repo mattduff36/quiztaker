@@ -9,6 +9,16 @@ import { enforceOperatorIdle } from '@/lib/operator-activity';
 import { reportedUpdatePhase } from '@/lib/helper-update';
 
 const schema = z.object({
+  vmPressure: z.object({
+    sampledAt: z.string().datetime(),
+    memoryBytes: z.number().int().nonnegative().safe(),
+    memoryHighBytes: z.number().int().nonnegative().safe().nullable(),
+    memoryMaxBytes: z.number().int().nonnegative().safe().nullable(),
+    memoryStallPercent10s: z.number().min(0).max(100).nullable(),
+    oomKills: z.number().int().nonnegative().safe().nullable(),
+    cpuThrottledPeriodsPercent: z.number().min(0).max(100).nullable(),
+    cpuSampleSeconds: z.number().int().nonnegative().safe().nullable(),
+  }).nullable().optional(),
   status: z.enum(['online', 'busy']),
   browserChangeToken:z.string().regex(/^(?:[a-f0-9]{64}|offline)$/).optional(),
   activeJobId: z.string().uuid().optional(),
@@ -53,7 +63,7 @@ async function handleHeartbeat(request: Request) {
      set status = $2, active_job_id = $3, version = $4, cdp_port = $5,
          protocol_version = $6, supported_capabilities = $7::jsonb,
          supports_self_update = $8, update_error = coalesce($9, update_error),
-         last_seen_at = now()
+         vm_pressure = $10::jsonb, last_seen_at = now()
      where id = $1
      returning update_requested_version, update_requested_at, supports_self_update`,
     [
@@ -66,6 +76,7 @@ async function handleHeartbeat(request: Request) {
       JSON.stringify(parsed.data.capabilities ?? []),
       parsed.data.supportsSelfUpdate === true,
       parsed.data.updateError ?? null,
+      parsed.data.vmPressure ? JSON.stringify(parsed.data.vmPressure) : null,
     ],
   ));
   // Commit heartbeat first; recovery must acquire jobs before helpers, never the reverse.

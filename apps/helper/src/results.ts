@@ -78,12 +78,20 @@ export function structuredResult(
   if (capabilityId === 'open-url') {
     return { ...resultEnvelope(capabilityId, code === 0, parsed ?? { ok: code === 0 }) };
   }
-  if (capabilityId === 'learn-capture' && parsed && typeof parsed === 'object') {
-    const capture = parsed as { fingerprint?: string; title?: string; url?: string; detected?: string; dir?: string };
-    return { ...resultEnvelope(capabilityId, code === 0, {
+  if (capabilityId === 'learn-capture') {
+    if (!parsed || typeof parsed !== 'object') return { ...resultEnvelope(capabilityId, false, { detail: 'No page capture was reported.' }) };
+    const capture = parsed as { ok?: boolean; fingerprint?: string; title?: string; url?: string; detected?: string; screenshotSaved?: boolean; review?: string };
+    const detail = ['Page material saved on the helper.'];
+    if (capture.review === 'queued') detail.push('Page format queued for review.');
+    if (capture.review === 'queue-failed') detail.push('The page format review could not be queued.');
+    if (capture.screenshotSaved === false) detail.push('Screenshot unavailable.');
+    return { ...resultEnvelope(capabilityId, code === 0 && capture.ok === true, {
       fingerprint: capture.fingerprint,
       title: capture.title || 'Learning capture',
-      detail: capture.detected || '',
+      detail: capture.ok === true ? detail.join(' ') : 'Page capture failed.',
+      detected: capture.detected,
+      review: capture.review,
+      screenshotSaved: capture.screenshotSaved,
       url: capture.url,
       browserSession: readBrowserSession(),
     }) };

@@ -51,6 +51,15 @@ export async function remoteViewer(userId: string, input: {
 },deps=relayDatabase) {
   const shared = vmHelperId() === input.helperId;
   // Use the ordinary cancellation path before reserving control. Never call it while holding helpers.
+  if (shared && input.action === 'close') {
+    // A shared viewer owns only its encrypted endpoint. The VM and the
+    // running automation job outlive any individual Chrome tab.
+    return deps.transaction(async sql => {
+      await sql('delete from remote_sessions where id=$1 and client_id=$2 and user_id=$3 and helper_id=$4',
+        [input.sessionId,input.clientId,userId,input.helperId]);
+      return {closed:true,manual:false};
+    });
+  }
   if (input.action === 'control' && !shared) {
     await deps.transaction(async sql=>{
       await ownHelper(sql,userId,input.helperId);

@@ -34,7 +34,7 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const helper = await queryOne<Record<string, unknown>>(
     `select ${browserLifecycleSql} as browser_lifecycle, presence.id, presence.device_name, presence.version, presence.is_online, presence.status,
-            h.protocol_version, h.supported_capabilities,h.browser_change_token,h.last_seen_at,
+            h.protocol_version, h.supported_capabilities,h.browser_change_token,h.last_seen_at,h.vm_pressure,h.platform,
             h.supports_self_update, h.update_requested_version, h.update_error,
             h.update_phase, h.update_phase_version, h.update_phase_updated_at
      from helper_presence presence

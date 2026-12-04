@@ -59,7 +59,8 @@ const { COURSE_EXIT_LABEL, createStorylineFinalizer } = require('./lib/storyline
 const {storylineRoot,collectStorylineMaterial}=require('./lib/storyline-material');
 const { publicationRoot, collectAuthoredMaterial } = require('./lib/authored-material');
 const { watchCoursePopup } = require('./lib/course-popup');
-const {extronCheckpoint, rosterUrl: extronRosterUrl} = require('./lib/extron-lesson');
+const {extronCheckpoint, rosterUrl: extronRosterUrl, assessmentLaunch} = require('./lib/extron-lesson');
+const extronAssessmentLinks = new WeakMap();
 const { captureStableViewport } = require('./lib/stable-viewport-capture');
 const { browserTargetId, listBrowserTabs, selectBrowserPage } = require('./lib/browser-tabs');
 
@@ -670,13 +671,20 @@ async function readControls(page, role, prefix, navigationOnly, mode = 'read') {
       &&!await handle.evaluate(storylineGraphic).catch(()=>null))continue;
     let kind;
     if (navigationOnly) {
-      const link = await handle.evaluate(el => {
+      const link = await handle.evaluate((el, assessmentPattern) => {
         if (el.tagName !== 'A') return {safe:true,postback:false};
         const href = (el.getAttribute('href') || '').trim();
         const lessonLink = location.origin === 'https://www.extron.com' && /^\/Training\/MyTraining\/Lessons\/$/i.test(location.pathname)
           && /^(Start|Continue)$/i.test(el.innerText?.trim())
           && el.closest('tr,[role=row]')?.innerText.match(/\b(?:Not Started|Incomplete)\b/i)
           && !el.closest('[disabled],[aria-disabled=true],.disabled') && getComputedStyle(el).pointerEvents !== 'none';
+        if (lessonLink) {
+          const assessment = new RegExp(assessmentPattern).exec(href);
+          if (assessment && el.matches('td.js-type[data-label="Action"] a.js-button-type')
+            && /^(Not Started|Incomplete)$/i.test(el.closest('tr')?.querySelector('td.js-status[data-label="Status"]')?.innerText.trim() || '')) {
+            return {safe:true,postback:true,assessment:assessment[1],href};
+          }
+        }
         if (lessonLink && /^javascript:\s*(?:open|launch|start|continue)(?:Lesson|Course|Training|Module|Content|Scorm)\(\s*(?:(?:[0-9]+|'[\w-]+'|"[\w-]+")(?:\s*,\s*(?:[0-9]+|'[\w-]+'|"[\w-]+"))*)?\s*\)\s*;?$/i.test(href)) {
           // Offer the observed roster action in approved quiz mode only. The
           // browser activates the link itself; its script is never evaluated here.
@@ -692,7 +700,8 @@ async function readControls(page, role, prefix, navigationOnly, mode = 'read') {
           if (target && !/login|logout|signout|signin|password|account|payment|purchase|checkout|delete|remove|unsubscribe/i.test(target)) return {safe:true,postback:true};
         }
         return {safe:!['javascript:','mailto:','tel:','data:'].includes(el.protocol.toLowerCase()) && !/\b(logout|signout|delete|purchase|checkout|account|login)\b/i.test(href),postback:false,pathname:el.pathname};
-      }).catch(() => ({safe:false,postback:false}));
+      }, assessmentLaunch.source).catch(() => ({safe:false,postback:false}));
+      if (link.assessment) extronAssessmentLinks.set(handle,link);
       if (!link.safe) {
         if (/^(?:launch|start|continue)(?: course| module)?$/i.test(name) && unavailable.length < 8) unavailable.push(`${name}: link format is not supported safely; open it manually, then resume.`);
         continue;
@@ -1325,6 +1334,11 @@ async function applyAction(page, action, snapshot, handles, mode = 'read') {
     return;
   }
   if (action.action === 'click') {
+    const assessment = extronAssessmentLinks.get(handle);
+    if (assessment && (mode !== 'quiz' || !extronRosterUrl.test(page.url()) ||
+      (await handle.getAttribute('href'))?.trim() !== assessment.href)) {
+      throw new CourseControlBlocked('The Extron assessment launch changed; inspect the current roster.');
+    }
     await protectSabaPopups(page);
     if (riseControl && /^(submit|next)$/i.test(target.name)) {
       await handle.press('Enter', { timeout: 5000 });
@@ -1694,7 +1708,8 @@ async function main() {
         finish(true);
         return;
       }
-      const popup = action.action === 'click' ? await watchCoursePopup(page) : null;
+      const launch = extronAssessmentLinks.get(viewHandles.get(action.targetId));
+      const popup = action.action === 'click' ? await watchCoursePopup(page,launch?.assessment) : null;
       let switched;
       try {
         switched = await applyAction(page, action, view, viewHandles, mode);
@@ -1738,6 +1753,10 @@ async function main() {
       }
       const opened = popup && !switched ? await popup.resolve(extronRosterUrl.test(page.url()) ? 10000 : undefined) : null;
       if (switched) popup?.close();
+      if (launch && !opened && !switched) {
+        await emitQuestion({question:'Extron did not open the selected assessment in a verified player. Check the VM tabs before trying Start again.'},page,browser);
+        return;
+      }
       if (opened) {
         landing = landing || originatingSabaPage(opened) || (/^https:\/\/hpi-external\.sabacloud\.com\//i.test(page.url()) ? page : null);
         page = opened;

@@ -39,7 +39,7 @@ async function main() {
       ? detectedArg.slice(detectedArg.indexOf('=') + 1)
       : normalizedProbe.urlKind;
     const shotPath = path.join(dir, 'page.png');
-    await page.screenshot({ path: shotPath, fullPage: true }).catch(() => {});
+    const screenshotSaved = await page.screenshot({ path: shotPath, fullPage: true }).then(() => true, () => false);
 
     const capture = await page.evaluate(() => {
       function textOf(el) {
@@ -113,23 +113,32 @@ async function main() {
     const indexFile = dataPath('learn', 'index.jsonl');
     fs.appendFileSync(indexFile, `${JSON.stringify({ ...meta, dir: relativeDir })}\n`);
 
+    let review = 'not-required';
     if (['unknown', 'external-tool', 'document-wbt', 'server-assessment'].includes(detected)) {
-      const nextAction = suggestNextAction(normalizedProbe.fingerprint, detected);
-      queueReview({
-        type: 'new-fingerprint',
-        title: `Review ${detected} capture`,
-        fingerprint: normalizedProbe.fingerprint,
-        attemptId: meta.attemptId,
-        artifact: relativeDir,
-        detail: `${title} — ${url}`,
-        nextAction: nextAction.detail,
-      });
+      try {
+        const nextAction = suggestNextAction(normalizedProbe.fingerprint, detected);
+        queueReview({
+          type: 'new-fingerprint',
+          title: `Review ${detected} capture`,
+          fingerprint: normalizedProbe.fingerprint,
+          attemptId: meta.attemptId,
+          artifact: relativeDir,
+          detail: `${title} — ${url}`,
+          nextAction: nextAction.detail,
+        });
+        review = 'queued';
+      } catch (error) {
+        console.error('Page material saved, but the format review could not be queued:', error.message);
+        review = 'queue-failed';
+      }
     }
 
     console.log(JSON.stringify({
       ok: true,
       dir: relativeDir,
-      files: ['meta.json', 'visible-text.txt', 'dom-preview.html', 'probe.json', 'normalized-probe.json', 'page.png'],
+      files: ['meta.json', 'visible-text.txt', 'dom-preview.html', 'probe.json', 'normalized-probe.json', ...(screenshotSaved ? ['page.png'] : [])],
+      screenshotSaved,
+      review,
       title,
       url,
       detected,

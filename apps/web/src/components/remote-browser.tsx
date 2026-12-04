@@ -4,6 +4,7 @@ import {browserStage,browserStageLabel,type BrowserLifecycle,type BrowserStage,t
 import { ChevronDown,LoaderCircle,RefreshCw,Hand,PictureInPicture2,Ellipsis,ArrowLeft,ArrowRight,Minimize2,Maximize2,ExternalLink,Square,X,Keyboard } from 'lucide-react';
 import { createRemoteKeys,deriveRemoteKey,openRemote,sealRemote,safeRemoteUrl,sameRemoteGeometry,REMOTE_KEYS,REMOTE_VIEWPORT_LIMITS,type RemoteAction,type RemoteContext,type RemoteFrame,type SealedRemote } from '@quiztaker/core/remote';
 import { readJsonResponse } from '@/lib/operations-readiness';
+import { useOperatorActivity } from './use-operator-activity';
 import { BrowserPictureInPicture } from './browser-picture-in-picture';
 type Relay={lifecycle?:BrowserLifecycle;browserClosed?:boolean;shared?:boolean;helperKey?:string|null;frame?:SealedRemote|null;manual?:boolean;reserved?:boolean;controlBlocked?:boolean;status?:string;acknowledgedSeq?:number;serverNow?:number;transport?:'stream'|'poll'};
 type Endpoint={context:RemoteContext;privateKey:CryptoKey;key?:CryptoKey;frameSeq:number;inputSeq:number};
@@ -24,6 +25,7 @@ export type ViewedTab = {id:string;url:string;title:string};
 type ViewerProps = {helperId:string;lifecycle?:BrowserLifecycle;onStage?:(stage:BrowserStage,imageAt:number|null)=>void;onDiscover?:()=>void;selectedCdpTargetId?:string;onManual?:()=>void;onViewedTab?:(tab:ViewedTab|null)=>void;onTab?:(cdpTargetId:string)=>void;floating?:boolean;onFloat?:()=>void;onExpand?:()=>void;onClose?:()=>void;fullPage?:boolean;canCloseTab?:boolean;canPopOut?:boolean;responsive?:boolean;fitLargeViewport?:boolean};
 
 export function RemoteBrowserView(props: ViewerProps) {
+  useOperatorActivity(props.helperId, Boolean(props.fullPage));
   const panelId = useId();
   const [viewedId, setViewedId] = useState<string>();
   const [expanded, setExpanded] = useState(true);

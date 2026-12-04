@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { resolveScriptArgs } from '@quiztaker/core';
-import { isAllowedArtifact } from '../src/artifacts.js';
+import { isAllowedArtifact, isUploadableArtifact } from '../src/artifacts.js';
 import { readBrowserSession, replaceBrowserSession } from '../src/browser-session.js';
 import { readOutbox, rememberOutbox, replaceOutbox, takeOutboxBatch } from '../src/outbox.js';
 
@@ -59,7 +59,11 @@ test('outbox replays until replaced and artifacts stay inside helper roots', () 
   assert.equal(readOutbox().length, 1);
   replaceOutbox([]);
   assert.equal(readOutbox().length, 0);
-  assert.equal(isAllowedArtifact(join(directory, 'capture.json')), true);
+  assert.equal(isUploadableArtifact(directory), false);
+  const captureFile = join(directory, 'capture.json');
+  assert.equal(isUploadableArtifact(captureFile), false);
+  writeFileSync(captureFile, '{}');
+  assert.equal(isUploadableArtifact(captureFile), true);
   assert.equal(isAllowedArtifact(join(directory, '..', 'secret.txt')), false);
   rememberOutbox('kept', { sequence: 1, event: 'completed', data: { ok: true }, occurredAt: new Date().toISOString() });
   const batch = takeOutboxBatch();

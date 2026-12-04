@@ -242,7 +242,10 @@ export function GuidedRunner(props: {
     checkStopped();
     if (context.helper?.id !== props.helperId || !context.helper.is_online || !context.session?.cdp_connected || context.session.id !== session?.id) throw new Error('The helper or browser session changed or disconnected. Reconnect it, then inspect again.');
     const tab = context.session.tabs.find(item=>viewed ? item.cdpTargetId===viewed.id && item.url===viewed.url : item.targetId===targetId);
-    if(viewed && (latestView.current?.id!==viewed.id || latestView.current.url!==viewed.url || !tab))throw new Error('The VM tab changed. Start again from the page you want to use.');
+    // A viewer can temporarily have no frame during handoff. The helper's live
+    // inventory must still contain the exact approved tab and URL.
+    const currentView = latestView.current;
+    if(viewed && (!tab || (currentView && (currentView.id!==viewed.id || currentView.url!==viewed.url))))throw new Error('The VM tab changed. Start again from the page you want to use.');
     if (!tab) throw new Error('The selected tab has closed or changed. Refresh the tab list and choose the course again.');
     return { context, tab, target: { browserSessionId: context.session.id, revision: context.session.revision, targetId: tab.targetId, fingerprint: tab.fingerprint } };
   }

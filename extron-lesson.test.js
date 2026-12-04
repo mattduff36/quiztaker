@@ -3,11 +3,36 @@ const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 const {extronCheckpoint,authorizedExtronPopup} = require('./lib/extron-lesson');
 const {watchCoursePopup} = require('./lib/course-popup');
-const {readSnapshot} = require('./pw-learn-quiz');
+const {readSnapshot,applyAction} = require('./pw-learn-quiz');
 
 const rosterUrl='https://www.extron.com/Training/MyTraining/Lessons/?cour=audio';
 const playerUrl='https://core-extron.bravais.com/api/dynamic/preview/1162';
 const frameUrl='https://core-extron.bravais.com/api/dynamic/documentVersions/2312/files/59805/index.html';
+
+test('Extron assessment Start is quiz-only, clicks the observed link and verifies the exact assessment popup',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try {
+    const context=await browser.newContext();
+    const roster=await context.newPage();
+    const url='https://svc.extron.com/training/scorm/assessment/5760613';
+    const href=`javascript:openLearningObject('${url}', 'toolbar=0,statusbar=0,menubar=0,left=20,top=20,resizable=1,scrollbars=0,height=600,width=789')`;
+    const row=link=>`<tr><th data-label="Lesson Name">Assessment</th><td class="js-status" data-label="Status">Not Started</td><td class="js-type" data-label="Action"><a class="link-primary ei-link-btn link-more js-button-type" href="${link}">Start</a></td></tr>`;
+    await context.route('**/*',route=>route.fulfill({contentType:'text/html',body:route.request().url()===rosterUrl ?
+      `<table>${[href,href.replace('svc.extron.com','other.invalid'),href.replace('5760613','5760613?extra=1'),href+';other()'].map(row).join('')}</table>
+       <script>function openLearningObject(url,features){window.open(url,'ExtronAssessment',features)}</script>` : '<h1>Training assessment</h1>'}));
+    await roster.goto(rosterUrl);
+    assert.equal((await readSnapshot(roster,'read')).snapshot.buttons.filter(b=>b.name==='Start').length,0);
+    const {snapshot,handles}=await readSnapshot(roster,'quiz');
+    const starts=snapshot.buttons.filter(b=>b.name==='Start');
+    assert.equal(starts.length,1);
+    assert.equal(starts[0].kind,'quiz-navigation');
+    const watcher=await watchCoursePopup(roster,url);
+    await applyAction(roster,{action:'click',targetId:starts[0].id},snapshot,handles,'quiz');
+    const fresh=await watcher.resolve();
+    assert.equal(fresh?.url(),url);
+    assert.equal(await fresh.opener(),roster);
+  } finally {await browser.close();}
+});
 
 test('Extron launch follows only known portal and player paths',()=>{
   assert.equal(authorizedExtronPopup(rosterUrl,playerUrl),true);

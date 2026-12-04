@@ -51,3 +51,9 @@ test('disabled course actions have an explicit diagnosis without assumed prerequ
   assert.match(diagnosis.likelyCause.explanation, /without explaining a prerequisite/);
   assert.match(diagnosis.recommendations[0], /becomes enabled/);
 });
+test('capture success requires saved observations and accepts a separately failed format review', () => {
+  const script = 'pw-learn-capture.js';
+  const output = JSON.stringify({ok:true, dir:'data/learn/example', fingerprint:'example', review:'queue-failed'});
+  assert.equal(classifyOutcome({script, code:0, output}).status, 'capture-written');
+  assert.equal(classifyOutcome({script, code:0, output:'{"ok":true}'}).status, 'capture-missing');
+});

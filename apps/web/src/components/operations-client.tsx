@@ -5,6 +5,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { AlertTriangle, Check, Download, LoaderCircle, Play, Plus } from 'lucide-react';
 import { Panel } from '@/components/page-frame';
 import { GuidedRunner } from '@/components/guided-runner';
+import { VmPressurePanel } from '@/components/vm-pressure-panel';
 import {TaskFollowupBar} from '@/components/task-followup-bar';
 import { connectionState, isWebUrl, operationNeedsBrowser, readJsonResponse } from '@/lib/operations-readiness';
 import { useOperatorActivity } from '@/components/use-operator-activity';
@@ -76,6 +77,7 @@ interface ContextResponse {
     protocol_version?: number;
     status?: string;
     browser_change_token?:string;last_seen_at?:string;browser_lifecycle?:BrowserLifecycle;
+    platform?:string;vm_pressure?:import('@quiztaker/core').VmPressure|null;
   } | null;
   session?: {
     id: string;
@@ -841,6 +843,7 @@ function OperationsSession(props:{helperId:string}) {
       {error ? <div role="alert" className="flex items-center gap-2 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertTriangle className="size-4" />{error}</div> : null}
       <div role="tabpanel" id={`${viewId}-advanced-panel`} aria-labelledby={`${viewId}-advanced-tab`} hidden={view !== 'advanced'}>
       <div className="space-y-6">
+      {context?.helper?.platform==='linux'&&<VmPressurePanel sample={context.helper.vm_pressure}/>}
       {managed&&<section className="rounded-lg border bg-white p-4"><h2 className="font-semibold">VM browser lifecycle</h2><p>{viewerStatus?browserStageLabel[viewerStatus.stage]:'Checking the VM browser…'}</p>
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 text-sm">
           {Object.entries({'Operation requested':lifecycle?.requestedAt,'Helper acknowledged':lifecycle?.acknowledgedAt,'First live image in this viewer':viewerStatus?.imageAt?new Date(viewerStatus.imageAt).toISOString():null,'Tabs discovered':lifecycle?.discoveredAt,'Closure confirmed':lifecycle?.confirmedClosed?lifecycle.finishedAt:null}).map(([name,time])=><div className="contents" key={name}><dt>{name}</dt><dd>{time?<time dateTime={time} title={time}>{new Date(time).toLocaleString('en-GB',{timeZone:'Europe/London',hour12:false})}</time>:'—'}</dd></div>)}

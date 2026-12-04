@@ -7,3 +7,4 @@ export * from './protocol.js';
 export * from './plan-policy.js';
 export * from './types.js';
 export * from './sync.js';
+export type { VmPressure } from './vm-pressure.js';
