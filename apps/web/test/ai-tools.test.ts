@@ -74,3 +74,58 @@ test('Responses tool loop stops after four rounds without proposing unverified a
   }});
   assert.equal(calls,4); assert.equal(result.ok,false); if(!result.ok) assert.match(result.error,/round limit/); assert.equal(result.evidence?.length,4);
 });
+
+const hostedCalls = [
+  {type:'web_search_call',status:'completed'},
+  {type:'code_interpreter_call',status:'completed'},
+  {type:'web_search_call',status:'incomplete'},
+];
+const nextAction = JSON.stringify({action:'click',targetId:'b1'});
+const toolCase = {
+  provider:'openai' as const, model:'gpt-6.1-sol', apiKey:'sk-test-only-0123456789',
+  snapshot:{buttons:[{id:'b1',name:'Next'}]},
+};
+
+test('extra hosted tool records do not discard a validated action or cause another request', async () => {
+  let requests = 0;
+  const result = await completeHostedChat({...toolCase,fetchImpl:async()=>{
+    requests++;
+    return Response.json({output:hostedCalls,output_text:nextAction});
+  }});
+  assert.equal(requests,1);
+  assert.equal(result.ok,true);
+  if (result.ok) assert.deepEqual(result.action,{action:'click',targetId:'b1'});
+  assert.deepEqual(result.evidence?.map(e=>e.status),['completed','completed','failed']);
+});
+
+test('at or over the hosted limit, retry once with tools disabled and validate the result', async () => {
+  for (const count of [2,3]) {
+    const requests: Array<Record<string,unknown>> = [];
+    const result = await completeHostedChat({...toolCase,fetchImpl:async(_,init)=>{
+      requests.push(JSON.parse(String(init?.body)));
+      return Response.json(requests.length===1 ? {output:hostedCalls.slice(0,count)} : {output_text:nextAction});
+    }});
+    assert.equal(result.ok,true);
+    assert.equal(requests.length,2);
+    assert.deepEqual(requests[1].tools,[]);
+    assert.equal(requests[1].tool_choice,'none');
+    assert.equal('max_tool_calls' in requests[1],false);
+  }
+});
+
+test('a tool-free retry cannot execute a server tool or accept an unobserved control', async () => {
+  for (const retry of [
+    {output:[{type:'function_call',name:'calculate',arguments:'{"expression":"2+2"}',call_id:'bad'}]},
+    {output_text:'{"action":"click","targetId":"b99"}'},
+  ]) {
+    let requests = 0;
+    const result = await completeHostedChat({...toolCase,fetchImpl:async()=>{
+      requests++;
+      return Response.json(requests===1 ? {output:hostedCalls} : retry);
+    }});
+    assert.equal(result.ok,false);
+    assert.equal(requests,2);
+    assert.ok(!result.evidence?.some(e=>e.tool==='calculate'));
+  }
+});
+
