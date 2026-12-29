@@ -1,3 +1,4 @@
+import { focusEmbeddedTest } from '@/lib/embedded-test';
 import { readRelevantPages, withPageExcerpts } from '@/lib/task-material';
 import { storedLearnerPolicy } from '@quiztaker/core';
 import { NextResponse } from 'next/server';
@@ -160,14 +161,15 @@ export async function POST(
   if (choice.kind === 'blocked') {
     return NextResponse.json({ stop: true, error: 'Hosted learner connection is not ready' });
   }
-  const { image, ...textSnapshot } = snapshot;
+  const focused = focusEmbeddedTest(snapshot, policy.mode);
+  const { image, ...textSnapshot } = focused;
   const vision = choice.kind === 'personal' && choice.provider === 'openai';
   const currentView = image ? {
     ...textSnapshot,
     text: `Tool feedback: ${vision ? 'One screenshot is attached to this request.' : 'Screenshot omitted because the configured assistant connection does not accept images. Use the observed text and controls, or ask for guidance.'}\n${textSnapshot.text ?? ''}`,
     ...(vision ? { image } : {}),
-  } : snapshot;
-  const queryText = incoming.question?.stem || [
+  } : focused;
+  const queryText = focused.question?.stem || [
     storedGuidance.guidance, retained?.objective, retained?.history.filter(entry => entry.role === 'user').at(-1)?.text,
     incoming.title, incoming.text?.slice(0,1500), instructions,
   ].filter(Boolean).join(' ');
